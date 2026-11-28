@@ -250,7 +250,7 @@ function apiHeaders(workerKey, jobToken = '') {
   return { 'X-Worker-Key': workerKey, 'X-Job-Token': jobToken };
 }
 
-async function postMultipart({ serverUrl, workerKey, operation, accountId, inputs, platform, signal }) {
+async function postMultipart({ serverUrl, workerKey, operation, accountId, inputs, platform, signal, uploadIds = [] }) {
   checkCanceled(signal);
   const crypto = require('node:crypto');
   const http = require('node:http');
@@ -263,6 +263,7 @@ async function postMultipart({ serverUrl, workerKey, operation, accountId, input
   if (operation === 'decrypt') fields.push(['include_sce_sys', 'true']);
   if (operation === 'encrypt' || operation === 'resign') fields.push(['account_id', accountId]);
   if (platform) fields.push(['platform', platform]);
+  if (uploadIds.length) fields.push(['upload_ids', JSON.stringify(uploadIds)]);
   const encodedFields = fields.map(([name, value]) =>
     `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`);
   const encodedFiles = inputs.map(selected => {
@@ -335,8 +336,72 @@ async function postMultipart({ serverUrl, workerKey, operation, accountId, input
   return result;
 }
 
+const UPLOAD_CHUNK_SIZE = 10 * 1024 * 1024;
+const MULTIPART_BODY_LIMIT = 90 * 1024 * 1024;
+const UPLOAD_RETRIES = 3;
+
+async function uploadLargeFile({ serverUrl, workerKey, selected, chunkSize, signal }) {
+  const origin = apiOrigin(serverUrl);
+  const size = fs.statSync(selected).size;
+  const filename = path.basename(selected).replace(/["\r\n]/g, '_');
+  const initResponse = await apiResponse(`${origin}/api/upload/init`, {
+    method: 'POST',
+    headers: { ...apiHeaders(workerKey), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filename, total_size: size, chunk_size: chunkSize }),
+    signal,
+  });
+  const { upload_id: uploadId } = await initResponse.json();
+  const handle = await fsPromises.open(selected, 'r');
+  try {
+    const totalChunks = Math.ceil(size / chunkSize);
+    for (let index = 0; index < totalChunks; index++) {
+      const start = index * chunkSize;
+      const length = Math.min(chunkSize, size - start);
+      const body = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(body, 0, length, start);
+      if (bytesRead !== length) throw new Error(`${filename} changed while it was being uploaded`);
+      let lastError;
+      for (let attempt = 0; attempt < UPLOAD_RETRIES; attempt++) {
+        checkCanceled(signal);
+        try {
+          await apiResponse(`${origin}/api/upload/${uploadId}/chunk/${index}`, {
+            method: 'POST',
+            headers: { ...apiHeaders(workerKey), 'Content-Type': 'application/octet-stream' },
+            body,
+            signal,
+          });
+          lastError = null;
+          break;
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          lastError = error;
+          if (attempt + 1 < UPLOAD_RETRIES) await wait(1000 * 2 ** attempt);
+        }
+      }
+      if (lastError) throw lastError;
+    }
+  } finally {
+    await handle.close();
+  }
+  await apiResponse(`${origin}/api/upload/${uploadId}/complete`, {
+    method: 'POST', headers: apiHeaders(workerKey), signal,
+  });
+  return uploadId;
+}
+
 async function createRemoteJob(options) {
-  return postMultipart(options);
+  const chunkSize = options.uploadChunkSize || UPLOAD_CHUNK_SIZE;
+  const sizes = options.inputs.map(selected => fs.statSync(selected).size);
+  const totalBytes = sizes.reduce((total, size) => total + size, 0);
+  if (!sizes.some(size => size > chunkSize) && totalBytes <= MULTIPART_BODY_LIMIT) {
+    return postMultipart(options);
+  }
+  const uploadIds = [];
+  for (const selected of options.inputs) {
+    checkCanceled(options.signal);
+    uploadIds.push(await uploadLargeFile({ ...options, selected, chunkSize }));
+  }
+  return postMultipart({ ...options, inputs: [], uploadIds });
 }
 
 async function downloadRemoteResult({ serverUrl, workerKey, jobId, jobToken = '', output, signal }) {

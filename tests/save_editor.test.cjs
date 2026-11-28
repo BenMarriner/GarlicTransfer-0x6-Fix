@@ -139,6 +139,78 @@ test('multipart upload reports an early server response', async () => {
   }
 });
 
+test('large saves upload in chunks before creating the job', async () => {
+  const parent = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'garlic-editor-chunked-'));
+  const input = path.join(parent, 'large-save');
+  const payload = Buffer.from(Array.from({ length: 300 }, (_, index) => index % 251));
+  await fsPromises.writeFile(input, payload);
+  const requests = [];
+  const chunks = [];
+  let init = null;
+  let jobBody = Buffer.alloc(0);
+  const server = http.createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    const received = [];
+    for await (const chunk of request) received.push(chunk);
+    const body = Buffer.concat(received);
+    requests.push({ path: url.pathname, key: request.headers['x-worker-key'] });
+    response.setHeader('Content-Type', 'application/json');
+    if (url.pathname === '/api/upload/init') {
+      init = JSON.parse(body.toString('utf8'));
+      response.end(JSON.stringify({ upload_id: 'chunk-upload' }));
+      return;
+    }
+    const chunkMatch = url.pathname.match(/^\/api\/upload\/chunk-upload\/chunk\/(\d+)$/);
+    if (chunkMatch) {
+      chunks.push({ index: Number(chunkMatch[1]), body });
+      response.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (url.pathname === '/api/upload/chunk-upload/complete') {
+      response.end(JSON.stringify({ ok: true, upload_id: 'chunk-upload' }));
+      return;
+    }
+    if (url.pathname === '/api/v1/jobs') {
+      jobBody = body;
+      response.end(JSON.stringify({ job_id: 'large-upload', status: 'queued' }));
+      return;
+    }
+    response.writeHead(404);
+    response.end(JSON.stringify({ error: 'not found' }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const result = await createRemoteJob({
+      serverUrl: `http://127.0.0.1:${server.address().port}`,
+      workerKey: 'test-key',
+      operation: 'decrypt',
+      inputs: [input],
+      platform: 'ps5',
+      uploadChunkSize: 128,
+    });
+    assert.equal(result.job_id, 'large-upload');
+    assert.deepEqual(init, { filename: 'large-save', total_size: 300, chunk_size: 128 });
+    assert.deepEqual(requests.map(request => request.path), [
+      '/api/upload/init',
+      '/api/upload/chunk-upload/chunk/0',
+      '/api/upload/chunk-upload/chunk/1',
+      '/api/upload/chunk-upload/chunk/2',
+      '/api/upload/chunk-upload/complete',
+      '/api/v1/jobs',
+    ]);
+    assert.ok(requests.every(request => request.key === 'test-key'));
+    assert.deepEqual(Buffer.concat(chunks.sort((a, b) => a.index - b.index).map(chunk => chunk.body)), payload);
+    const text = jobBody.toString('latin1');
+    assert.match(text, /name="upload_ids"\r\n\r\n\["chunk-upload"\]/);
+    assert.match(text, /name="operation"\r\n\r\ndecrypt/);
+    assert.doesNotMatch(text, /name="files"/);
+    assert.equal(jobBody.includes(payload), false);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fsPromises.rm(parent, { recursive: true, force: true });
+  }
+});
+
 test('decrypt, encrypt, and resign complete through the API workflow', async () => {
   const parent = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'garlic-editor-jobs-'));
   const sourceWorkspace = await makeWorkspace(parent);
