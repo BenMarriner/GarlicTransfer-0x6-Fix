@@ -69,7 +69,7 @@ test('Chinese renderer localizes settings, markup, and dynamic status and saves 
     beforeParse(window) {
       window.eval(fs.readFileSync(path.join(__dirname, 'fixtures/cmp_bridge.js'), 'utf8'));
       const getSettings = window.saveTransfer.getSettings;
-      window.saveTransfer.getSettings = async () => ({ ...await getSettings(), uiLayout: 'classic', uiLanguage: 'auto' });
+      window.saveTransfer.getSettings = async () => ({ ...await getSettings(), uiLayout: 'classic', uiLanguage: 'auto', rememberPairing: false });
       window.saveTransfer.getSkins = async () => ({ skins: [] });
       window.saveTransfer.discover = async () => [];
     },
@@ -89,11 +89,25 @@ test('Chinese renderer localizes settings, markup, and dynamic status and saves 
   assert.deepEqual(Array.from(select.options, option => option.value), ['auto', 'en', 'zh-CN']);
   assert.equal(select.value, 'auto');
   assert.equal(select.options[0].textContent, '自动（跟随系统）');
+  assert.equal(byId('rememberPairing').checked, false);
+  assert.match(byId('rememberPairingLabel').textContent, /记住 PS5 配对/);
+  assert.match(byId('rememberPairingHint').textContent, /下次启动自动复用/);
+  assert.equal(byId('rememberPairing').closest('.page').id, 'consolePage');
+  assert.equal(byId('settingsPage').querySelector('#rememberPairing'), null);
 
+  document.querySelector('[data-page="console"]').click();
+  byId('rememberPairing').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dom.window.cmpFixture.settings.rememberPairing, true);
+  assert.equal(byId('rememberPairing').disabled, false);
+  assert.equal(byId('rememberPairingStatus').textContent, '已保存 · 重启后生效');
+
+  document.querySelector('[data-page="settings"]').click();
   select.value = 'en';
   byId('settingsSave').click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(dom.window.cmpFixture.settings.uiLanguage, 'en');
+  assert.equal(dom.window.cmpFixture.settings.rememberPairing, true);
   assert.equal(byId('settingsStatus').textContent, '设置已保存到 config.ini。');
 
   byId('discoverBtn').click();

@@ -240,7 +240,7 @@ test('pairing-info IPC forwards identity and preserves the existing boolean pair
       if (name === 'electron') return { app, ipcMain: { handle: (name, handler) => routes.set(name, handler) }, dialog: {}, shell: {} };
       if (name === './local_pc.cjs') return { LocalPcStore: Store };
       if (name === './account_store.cjs') return { AccountStore: Store };
-      if (name === './config.cjs') return { loadSettings() {}, saveSettings() {} };
+      if (name === './config.cjs') return { loadSettings: () => ({ rememberPairing: false }), saveSettings() {} };
       if (name === './titles.cjs') return { titleName: () => '' };
       if (name === './paths.cjs') return { resourceRoot: f.root, localWorkerElf: '', workDir: f.root, pythonBin: () => 'python3' };
       if (name === './pairing_store.cjs') return { pairingPrefixPath, existingPairingPrefix: () => 'current-prefix', pairingInfo: (root, selected) => {

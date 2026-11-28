@@ -12,7 +12,7 @@ const configPath = app.isPackaged
 const fields = [
   'useRemoteOracle', 'serverUrl', 'workerKey', 'workerKeyRevision', 'oracleHost', 'oraclePort',
   'interface', 'hardware', 'output', 'metadata', 'assets',
-  'userId', 'titleId', 'entryId', 'userName', 'sourcePort', 'dataPort', 'discoveryPort', 'preferIpv6',
+  'userId', 'titleId', 'entryId', 'userName', 'sourcePort', 'dataPort', 'discoveryPort', 'preferIpv6', 'rememberPairing',
   'uploadDisplayName', 'uiLayout', 'jbFirmwareLimit', 'uiLanguage', 'installationId', 'authorizedUser', 'ipv6DefaultRevision',
 ];
 const defaults = {
@@ -36,6 +36,7 @@ const defaults = {
   discoveryPort: 1006,
   preferIpv6: true,
   ipv6DefaultRevision: 1,
+  rememberPairing: true,
   uploadDisplayName: 'GarlicTransfer',
   uiLayout: 'chill',
   jbFirmwareLimit: DEFAULT_JB_FIRMWARE,
@@ -91,12 +92,15 @@ function loadSettings() {
     preferIpv6: storedIpv6DefaultRevision >= defaults.ipv6DefaultRevision
       ? (stored.preferIpv6 === undefined ? defaults.preferIpv6 : stored.preferIpv6 === 'true')
       : true,
+    rememberPairing: stored.rememberPairing !== 'false',
     jbFirmwareLimit: normalizeFirmwareLimit(stored.jbFirmwareLimit) || defaults.jbFirmwareLimit,
   };
 }
 
 function saveSettings(settings) {
-  const limit = settings.jbFirmwareLimit === undefined ? loadSettings().jbFirmwareLimit : normalizeFirmwareLimit(settings.jbFirmwareLimit);
+  const previous = loadSettings();
+  const limit = settings.jbFirmwareLimit === undefined ? previous.jbFirmwareLimit : normalizeFirmwareLimit(settings.jbFirmwareLimit);
+  const rememberPairing = settings.rememberPairing === undefined ? previous.rememberPairing : Boolean(settings.rememberPairing);
   if (!limit) throw new Error(`Enter the JB firmware limit as major.minor, for example ${DEFAULT_JB_FIRMWARE}.`);
   const lines = ['; GarlicTransfer settings'];
   for (const field of fields) {
@@ -104,6 +108,7 @@ function saveSettings(settings) {
       : field === 'uiLanguage' ? i18n.preference(settings[field])
       : field === 'workerKeyRevision' ? defaults.workerKeyRevision
       : field === 'ipv6DefaultRevision' ? defaults.ipv6DefaultRevision
+      : field === 'rememberPairing' ? rememberPairing
       : field === 'useRemoteOracle' ? Boolean(settings[field]) : field === 'jbFirmwareLimit' ? limit : settings[field];
     lines.push(`${field}=${value ?? ''}`);
   }

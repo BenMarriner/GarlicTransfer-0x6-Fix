@@ -9,7 +9,7 @@ for (const id of [
   'uiLayout', 'uiLanguage', 'oracleHost', 'interface', 'hardware', 'output', 'metadata', 'assets',
   'useRemoteOracle', 'serverUrl', 'workerKey', 'workerKeyRevision', 'installationId', 'authorizedUser', 'authorizeDeviceBtn', 'deviceAuthStatus', 'deviceAuthFallback', 'deviceAuthUrl', 'deviceAuthCopyBtn', 'deviceAuthCode', 'settingsSave', 'settingsStatus', 'appVersion', 'updateCheckBtn', 'updateOpenBtn', 'updateStatus',
   'firewallHelperBtn', 'firewallStatus',
-  'consoleNetwork', 'networkStatus', 'networkRefresh', 'networkEnable',
+  'consoleNetwork', 'networkStatus', 'networkRefresh', 'networkEnable', 'rememberPairing', 'rememberPairingStatus',
   'addExternalFolderBtn', 'externalUploadControls', 'addExternalSaveBtn', 'addExternalZipBtn', 'exportZipBtn', 'externalTitleId', 'userSelect', 'userSelectLabel', 'uploadSaveSelect', 'uploadSaveSelectLabel', 'confirmUploadBtn', 'sourcePort', 'dataPort', 'discoveryPort', 'uploadDisplayName',
   'downloadBtn', 'downloadSelectedBtn', 'uploadBtn', 'finishBtn', 'cancelBtn', 'powerBtn', 'status', 'entries', 'appEntries', 'profileEntries', 'mediaEntries', 'otherEntries', 'log', 'saveSearch',
   'consoleSelect', 'consoleLocatorRows', 'jbFirmwareLimit', 'transferConsoleHost', 'transferConsoleLabel', 'discoverBtn', 'manualHost', 'manualConnectBtn', 'pairBtn', 'pairingState', 'preferIpv6', 'selectAllEntries', 'entryCount', 'powerModal',
@@ -26,6 +26,8 @@ let networkRequest = 0;
 let networkChecking = false;
 let networkEnabling = false;
 let networkAdapter = null;
+let pairingPreferencePending = false;
+let openingDownloadFolder = false;
 let consoleScanVersion = 0;
 let locatorPairingVersion = 0;
 let selectedPairingVersion = 0;
@@ -48,6 +50,8 @@ let pendingExternalUpload = null;
 let localPcUploadId = null;
 let browserHost = null;
 let pendingBrowserHost = null;
+let browserOutput = null;
+let pendingBrowserOutput = null;
 let dataTransferArmedHost = null;
 let browseSessionActive = false;
 let browseSessionVersion = 0;
@@ -64,6 +68,7 @@ const cmpLayout = window.CmpSkin.createController(document, {
     updateSelection();
   },
   download: (id) => startDownload([Number(id)]),
+  openLocation: (id) => openDownloadLocation(id),
   filterChanged: () => updateSelection(),
   localUser: (owner) => {
     const select = byId('localUserSelect');
@@ -165,6 +170,7 @@ function options() {
     discoveryPort: Number(controls.discoveryPort.value || 1006),
     uploadDisplayName: controls.uploadDisplayName.value.trim() || 'GarlicTransfer',
     preferIpv6: controls.preferIpv6.checked,
+    rememberPairing: controls.rememberPairing.checked,
     jbFirmwareLimit: controls.jbFirmwareLimit ? controls.jbFirmwareLimit.value.trim() : consoleInfo.DEFAULT_JB_FIRMWARE,
     skipLaunch: dataTransferArmedHost === clientHost && !controls.preferIpv6.checked,
     skipPower: dataTransferArmedHost === clientHost && !controls.preferIpv6.checked,
@@ -547,6 +553,7 @@ function updateSelection() {
   controls.finishBtn.disabled = accountClosing || Boolean(activeTransfer) || finishConfirmationPending;
   for (const checkbox of document.querySelectorAll('.entry-check')) checkbox.disabled = accountClosing || Boolean(activeTransfer);
   for (const button of document.querySelectorAll('.row-download')) button.disabled = accountClosing || Boolean(activeTransfer);
+  for (const button of document.querySelectorAll('.row-open-location')) button.disabled = accountClosing || Boolean(activeTransfer) || openingDownloadFolder;
   cmpLayout.syncSelection();
 }
 
@@ -582,6 +589,7 @@ function busy(value, { keepDialogs = false } = {}) {
   controls.manualConnectBtn.disabled = disabled || browseSessionActive || manualConnectionPending;
   if (controls.jbFirmwareLimit) controls.jbFirmwareLimit.disabled = disabled || browseSessionActive;
   controls.settingsSave.disabled = accountClosing;
+  controls.rememberPairing.disabled = accountClosing || pairingPreferencePending;
   controls.firewallHelperBtn.disabled = accountClosing || firewallPending;
   for (const button of document.querySelectorAll('[data-action="output"], [data-action="metadata"], [data-action="assets"]')) button.disabled = accountClosing;
   if (!value && !keepDialogs) {
@@ -827,8 +835,17 @@ function renderEntryTable(container, entries, emptyText) {
     download.className = 'row-download';
     download.textContent = downloadedEntryIds.has(entry.id) ? uiText('Download again') : uiText('Download');
     download.addEventListener('click', () => startDownload([entry.id]));
-    actionCell.appendChild(download);
+    const actions = document.createElement('div');
+    actions.className = 'entry-actions';
+    actions.appendChild(download);
+    actionCell.appendChild(actions);
     if (downloadedEntryIds.has(entry.id)) {
+      const openLocation = document.createElement('button');
+      openLocation.type = 'button';
+      openLocation.className = 'row-open-location';
+      openLocation.textContent = uiText('Open file location');
+      openLocation.addEventListener('click', () => openDownloadLocation(entry.id));
+      actions.appendChild(openLocation);
       const downloaded = document.createElement('span');
       downloaded.className = 'downloaded';
       downloaded.textContent = uiText('Downloaded');
@@ -846,7 +863,7 @@ function renderClassicSaveEntries() {
 
 // Function Inventory List
 function renderEntries() {
-  cmpLayout.setRemote(saveEntriesMatchingSearch(), availableUsers);
+  cmpLayout.setRemote(saveEntriesMatchingSearch().map(entry => ({ ...entry, downloaded: downloadedEntryIds.has(entry.id) })), availableUsers);
   const others = availableEntries.filter((entry) => entry.kind !== 'save');
   if (!cmpLayout.active) renderClassicSaveEntries();
   byId('otherBlock').hidden = !others.length;
@@ -876,6 +893,7 @@ async function browseSaves(forUpload = false) {
     return;
   }
   pendingBrowserHost = current.clientHost;
+  pendingBrowserOutput = current.output;
   activeTransfer = forUpload ? 'upload-metadata' : 'browse';
   busy(true);
   status(uiText('Step 1/3: downloading the console save list.'));
@@ -1259,9 +1277,32 @@ controls.authorizeDeviceBtn.addEventListener('click', async () => {
 
 function canReloadLanguage() {
   return !accountClosing && !activeTransfer && !browseSessionActive && !finishConfirmationPending
-    && !deviceAuthorizationPending && !discoveryPending && !manualConnectionPending && !firewallPending && !networkEnabling && !decryptedWorkspace
+    && !deviceAuthorizationPending && !discoveryPending && !manualConnectionPending && !firewallPending && !networkEnabling && !pairingPreferencePending && !decryptedWorkspace
     && !document.querySelector('dialog[open]');
 }
+
+controls.rememberPairing.addEventListener('change', async () => {
+  if (accountClosing || pairingPreferencePending) return;
+  const enabled = controls.rememberPairing.checked;
+  pairingPreferencePending = true;
+  controls.rememberPairing.disabled = true;
+  controls.rememberPairingStatus.hidden = false;
+  controls.rememberPairingStatus.dataset.state = 'saving';
+  controls.rememberPairingStatus.textContent = uiText('Saving settings…');
+  try {
+    const settings = await window.saveTransfer.getSettings();
+    await window.saveTransfer.saveSettings({ ...settings, rememberPairing: enabled });
+    controls.rememberPairingStatus.dataset.state = 'saved';
+    controls.rememberPairingStatus.textContent = uiText('Saved · Applies after restart');
+  } catch (error) {
+    controls.rememberPairing.checked = !enabled;
+    controls.rememberPairingStatus.dataset.state = 'error';
+    controls.rememberPairingStatus.textContent = uiText`Could not save pairing preference: ${error.message}`;
+  } finally {
+    pairingPreferencePending = false;
+    controls.rememberPairing.disabled = accountClosing;
+  }
+});
 
 controls.settingsSave.addEventListener('click', async () => {
   if (accountClosing) return;
@@ -1423,6 +1464,19 @@ controls.uploadModalCloseBtn.addEventListener('click', hideUploadModal);
 
 controls.downloadBtn.addEventListener('click', () => browseSaves(false));
 controls.downloadSelectedBtn.addEventListener('click', () => startDownload([...selectedEntryIds]));
+async function openDownloadLocation(entryId) {
+  if (accountClosing || activeTransfer || openingDownloadFolder) return;
+  openingDownloadFolder = true;
+  updateSelection();
+  try {
+    await window.saveTransfer.openDownloadFolder({ output: browserOutput || options().output, entryId });
+  } catch (error) {
+    status(uiText`Could not open save location: ${error.message}`);
+  } finally {
+    openingDownloadFolder = false;
+    updateSelection();
+  }
+}
 controls.selectAllEntries.addEventListener('change', () => {
   if (accountClosing) return;
   selectedEntryIds.clear();
@@ -1538,6 +1592,7 @@ window.saveTransfer.onEvent((event) => {
       downloadedEntryIds.clear();
     }
     browserHost = pendingBrowserHost;
+    browserOutput = pendingBrowserOutput || options().output;
     availableEntries = event.entries || [];
     availableUsers = event.users || [];
     for (const entry of availableEntries) {
@@ -1560,6 +1615,7 @@ window.saveTransfer.onEvent((event) => {
     refreshCmpFiles();
     for (const id of event.entryIds || requestedDownloadIds) downloadedEntryIds.add(id);
     controls.metadata.value = folderPaths.metadataPath(options().output, 'metadata.db');
+    renderEntries();
     status(transferStatus(event));
     controls.powerBtn.hidden = true;
   }

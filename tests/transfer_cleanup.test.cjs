@@ -16,7 +16,7 @@ function fixture(t, pendingHelper = false, network) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'garlic-session-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'metadata.db'), 'fixture');
-  const children = [], releases = [], helpers = [];
+  const children = [], releases = [], helpers = [], revealedFiles = [];
   let resolveHelper;
   const helper = pendingHelper ? new Promise(resolve => { resolveHelper = resolve; }) : Promise.resolve();
   const handlers = new Map();
@@ -28,7 +28,8 @@ function fixture(t, pendingHelper = false, network) {
     require(name) {
       if (network && name === './windows_network.cjs') return network;
       if (name === 'electron') return { app: { getPath: () => root, whenReady: () => ({ then() {} }), on() {} },
-        ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, dialog: {}, shell: {} };
+        ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, dialog: {},
+        shell: { showItemInFolder: file => revealedFiles.push(file) } };
       if (name === 'node:child_process') return { spawn(command, args) {
         const child = new EventEmitter();
         child.args = args; child.command = command; child.exitCode = null;
@@ -53,7 +54,7 @@ function fixture(t, pendingHelper = false, network) {
   const options = { accountId: '0833114e9585c53c', hostId: 'AABBCCDDEEFF', systemVersion: '13600000', output: root, assets: root, metadata: path.join(root, 'metadata.db'),
     useRemoteOracle: false, oracleHost: '192.168.0.42', userId: '1', userName: 'Demo', uploadKind: 'external',
     externalImage: '/staged', titleId: 'PPSA12345', localPcUploadId: 'owned-stage' };
-  return { context, root, options, children, releases, helpers, resolveHelper, handlers };
+  return { context, root, options, children, releases, helpers, resolveHelper, handlers, revealedFiles };
 }
 
 test('the Windows enable action accepts the app page and excludes overlapping transfers', async t => {
@@ -78,6 +79,42 @@ test('the Windows enable action accepts the app page and excludes overlapping tr
   f.context.startDownload(f.options);
   await assert.rejects(enable(event, '192.0.2.40', 7), /Finish the active transfer/);
   f.context.stopActive();
+});
+
+test('each saved entry reveals its actual downloaded file, including nested and legacy files', t => {
+  const f = fixture(t);
+  const openFolder = f.handlers.get('transfer:open-download-folder');
+  const root = path.join(f.root, 'downloaded', 'console-a');
+  const entries = [
+    { id: 122, source: '/user/home/18c60ea2/savedata_prospero/PPSA12345/sdimg_DATA', relative: 'Saves/18c60ea2/PPSA12345/sdimg_DATA' },
+    { id: 123, source: '/user/home/22aabbcc/savedata_prospero/PPSA54321/nested/sdimg_DATA', relative: 'Saves/22aabbcc/PPSA54321/nested/sdimg_DATA' },
+    { id: 124, source: '/user/home/18c60ea2/savedata_prospero/PPSA99999/legacy', relative: '124/legacy' },
+  ];
+  const manifest = {};
+  for (const entry of entries) {
+    entry.file = path.join(root, entry.relative);
+    fs.mkdirSync(path.dirname(entry.file), { recursive: true });
+    fs.writeFileSync(entry.file, 'save');
+    manifest[entry.id] = { files: [{ file: 'missing', path: entry.source }, { file: path.basename(entry.file), path: entry.source }] };
+  }
+  fs.mkdirSync(path.join(root, 'Transfer-Metadata'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'Transfer-Metadata', 'manifest.json'), JSON.stringify(manifest));
+  for (const entry of entries) {
+    assert.equal(openFolder({}, { output: 'downloaded/console-a', entryId: entry.id }), entry.file);
+  }
+  assert.deepEqual(f.revealedFiles, entries.map(entry => entry.file));
+  fs.unlinkSync(entries[0].file);
+  assert.throws(() => openFolder({}, { output: root, entryId: 122 }), /no longer exists/);
+  assert.equal(f.revealedFiles.length, 3);
+});
+
+test('file location requires a valid saved entry and never opens a metadata-only folder', t => {
+  const f = fixture(t);
+  const openFolder = f.handlers.get('transfer:open-download-folder');
+  assert.throws(() => openFolder(), /Select a downloaded save/);
+  assert.throws(() => openFolder({}, { output: f.root, entryId: '../elsewhere' }), /Select a downloaded save/);
+  assert.throws(() => openFolder({}, { output: f.root, entryId: 122 }), /manifest/);
+  assert.deepEqual(f.revealedFiles, []);
 });
 
 test('canceling during shared helper startup cannot spawn an orphan download', async t => {

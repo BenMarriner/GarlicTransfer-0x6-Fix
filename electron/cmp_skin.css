@@ -70,7 +70,8 @@ summary.cmp-tree-row::before { content: '▸'; flex-shrink: 0; color: var(--skin
 .cmp-tree-label { flex: 1; min-width: 80px; overflow-wrap: anywhere; color: var(--skin-text); }
 .cmp-tree-meta { color: var(--skin-muted); white-space: nowrap; font-size: 12px; }
 body[data-layout="cmp"] .cmp-check { margin: 0; width: 15px; height: 15px; min-height: 15px; flex: 0 0 15px; accent-color: var(--skin-accent); }
-body[data-layout="cmp"] .cmp-tree-action { margin-left: 10px; padding: 4px 10px; font-size: 12px; }
+body[data-layout="cmp"] .cmp-tree-action { margin-left: 10px; padding: 4px 10px; font-size: 12px; flex-shrink: 0; white-space: nowrap; }
+body[data-layout="cmp"] .cmp-tree-action + .cmp-tree-action { margin-left: 0; }
 .cmp-file, .cmp-file-placeholder { margin-left: 38px; border-left: 1px solid var(--skin-edge); padding-left: 16px; }
 .cmp-file-placeholder .cmp-tree-label { color: var(--skin-muted); font-size: 12px; }
 body[data-layout="cmp"] .cmp-file-open { flex: 1; min-width: 0; padding: 3px 0; border: 0; background: transparent; color: var(--skin-link); text-align: left; font: inherit; font-size: 13px; overflow-wrap: anywhere; }
