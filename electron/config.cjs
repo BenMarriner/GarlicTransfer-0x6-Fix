@@ -12,7 +12,7 @@ const configPath = app.isPackaged
 const fields = [
   'useRemoteOracle', 'serverUrl', 'workerKey', 'workerKeyRevision', 'oracleHost', 'oraclePort',
   'interface', 'hardware', 'output', 'metadata', 'assets',
-  'userId', 'titleId', 'entryId', 'userName', 'sourcePort', 'dataPort', 'discoveryPort', 'preferIpv6',
+  'userId', 'titleId', 'entryId', 'userName', 'sourcePort', 'dataPort', 'discoveryPort', 'preferIpv6', 'rememberPairing',
   'uploadDisplayName', 'uiLayout', 'jbFirmwareLimit', 'uiLanguage', 'installationId', 'authorizedUser', 'proMode',
 ];
 const defaults = {
@@ -35,6 +35,7 @@ const defaults = {
   dataPort: 1005,
   discoveryPort: 1006,
   preferIpv6: false,
+  rememberPairing: true,
   proMode: false,
   uploadDisplayName: 'GarlicTransfer',
   uiLayout: 'chill',
@@ -87,19 +88,23 @@ function loadSettings() {
     uiLayout: /^[a-z][a-z0-9-]{0,63}$/.test(stored.uiLayout || '') ? stored.uiLayout : 'chill',
     uiLanguage: i18n.preference(stored.uiLanguage),
     preferIpv6: stored.preferIpv6 === 'true',
+    rememberPairing: stored.rememberPairing !== 'false',
     proMode: stored.proMode === 'true',
     jbFirmwareLimit: normalizeFirmwareLimit(stored.jbFirmwareLimit) || defaults.jbFirmwareLimit,
   };
 }
 
 function saveSettings(settings) {
-  const limit = settings.jbFirmwareLimit === undefined ? loadSettings().jbFirmwareLimit : normalizeFirmwareLimit(settings.jbFirmwareLimit);
+  const previous = loadSettings();
+  const limit = settings.jbFirmwareLimit === undefined ? previous.jbFirmwareLimit : normalizeFirmwareLimit(settings.jbFirmwareLimit);
+  const rememberPairing = settings.rememberPairing === undefined ? previous.rememberPairing : Boolean(settings.rememberPairing);
   if (!limit) throw new Error(`Enter the JB firmware limit as major.minor, for example ${DEFAULT_JB_FIRMWARE}.`);
   const lines = ['; GarlicTransfer settings'];
   for (const field of fields) {
     const value = field === 'uiLayout' ? (/^[a-z][a-z0-9-]{0,63}$/.test(settings[field] || '') ? settings[field] : 'chill')
       : field === 'uiLanguage' ? i18n.preference(settings[field])
       : field === 'workerKeyRevision' ? defaults.workerKeyRevision
+      : field === 'rememberPairing' ? rememberPairing
       : field === 'useRemoteOracle' ? Boolean(settings[field]) : field === 'jbFirmwareLimit' ? limit : settings[field];
     lines.push(`${field}=${value ?? ''}`);
   }

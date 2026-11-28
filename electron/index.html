@@ -104,12 +104,25 @@
           </details>
         </div>
 
-        <div class="card">
+        <div id="pairingCard" class="card">
           <h3>Pairing</h3>
           <p class="card-hint">Pair your PS5 once to enable save transfers without a jailbroken console on the same network.</p>
           <div class="pair-group">
             <button id="pairBtn" type="button" disabled>Pair this PS5</button>
             <span id="pairingState" class="pairing-hint">Discover a PS5 to check pairing.</span>
+          </div>
+          <div class="pairing-preference">
+            <div class="pairing-preference-copy">
+              <label id="rememberPairingLabel" for="rememberPairing">Remember PS5 pairing</label>
+              <p id="rememberPairingHint">Skip repeated pairing the next time you open GarlicTransfer. Enabling this option may cause "download backend exited with status 1" on the next launch.</p>
+            </div>
+            <div class="pairing-preference-control">
+              <p id="rememberPairingStatus" role="status" aria-live="polite">Auto-save · Applies after restart</p>
+              <label class="pairing-switch">
+                <input id="rememberPairing" type="checkbox" role="switch" checked aria-labelledby="rememberPairingLabel" aria-describedby="rememberPairingHint rememberPairingStatus">
+                <span class="pairing-switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
           </div>
         </div>
       </section>

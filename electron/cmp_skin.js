@@ -177,6 +177,13 @@
       buttons.push({ button, action: getAction, label: value?.label || uiText('Action') }); return button;
     }
 
+    function appendInlineActions(parent, getActions, key) {
+      const count = Math.min(getActions().length, current.inlineActionCount || 1);
+      for (let index = 0; index < count; index++) {
+        parent.appendChild(actionButton(() => getActions()[index], `${key}:action${index ? `:${index}` : ''}`));
+      }
+    }
+
     // Function Tree Refresh
     function render(options) {
       const scrollTop = container.scrollTop, scrollLeft = container.scrollLeft;
@@ -195,7 +202,7 @@
       const nextSignature = JSON.stringify({
         rows: rows.map(({ entry, files }) => [saveKey(entry), entry.owner, entry.title, entry.name, entry.size, entry.external, entry.downloaded,
           files.map((file) => [file.file, file.path, file.size])]),
-        users: options.users || [], toggles: Boolean(options.onToggle), empty: options.emptyText,
+        users: options.users || [], toggles: Boolean(options.onToggle), empty: options.emptyText, inlineActions: options.inlineActionCount || 1,
         actions: rows.map(({ entry, files }) => [(options.actions?.(entry) || []).length,
           files.map((file) => (options.fileActions?.(entry, file) || options.actions?.(entry) || []).length)]),
       });
@@ -221,14 +228,14 @@
               const getActions = () => current.actions?.(getEntry()) || [];
               if (items.length === 1 && getActions().length) {
                 context(game.summary, getActions);
-                game.summary.appendChild(actionButton(() => getActions()[0], `${key}:action`));
+                appendInlineActions(game.summary, getActions, key);
               }
               const files = [...fileMap.get(key).values()];
               if (!files.length) {
                 const line = node('div', 'cmp-tree-row cmp-file-placeholder');
                 line.appendChild(node('span', 'cmp-tree-label', entry.external ? entry.external : uiText`Save entry ${entry.id} · ${uiText(entry.downloaded ? 'Downloaded' : 'Download to view files')}`));
                 if (items.length > 1 && options.onToggle) line.prepend(checkbox([entry.id], `save entry ${entry.id}`, `${key}:check`));
-                if (getActions().length && items.length > 1) line.appendChild(actionButton(() => getActions()[0], `${key}:action`));
+                if (getActions().length && items.length > 1) appendInlineActions(line, getActions, key);
                 context(line, getActions); game.details.appendChild(line);
               }
               for (const file of files) {
@@ -242,6 +249,7 @@
                 buttons.push({ button: label, action: open });
                 selectedRows.push({ line, selected: () => current.selectedFile?.(getEntry(), getFile()) });
                 line.append(label, node('span', 'cmp-tree-meta', sizeText(file.size)));
+                if (items.length > 1 && current.inlineActionCount > 1 && file === files[0]) appendInlineActions(line, getActions, key);
                 context(label, fileActions); context(line, fileActions); game.details.appendChild(line);
               }
             }
@@ -317,7 +325,11 @@
     function renderRemote() {
       remote.render({ entries: visible(remoteEntries, remoteFilter).map((entry) => ({ ...entry, downloaded: entry.downloaded || files(entry).length > 0 })), users, files, busy,
         selected: callbacks.remoteSelection, onToggle: callbacks.toggleRemote,
-        actions: (entry) => [{ label: entry.downloaded ? uiText('Download again') : uiText('Download'), run: () => callbacks.download(entry.id) }],
+        inlineActionCount: 2,
+        actions: (entry) => [
+          { label: entry.downloaded ? uiText('Download again') : uiText('Download'), run: () => callbacks.download(entry.id) },
+          ...(entry.downloaded && callbacks.openLocation ? [{ label: uiText('Open file location'), run: () => callbacks.openLocation(entry.id) }] : []),
+        ],
         emptyText: remoteEntries.length ? uiText('No saves for this user.') : uiText('Browse the console to load its users and saves.') });
     }
 

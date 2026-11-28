@@ -34,6 +34,7 @@ test('missing and legacy configurations default the JB limit to the string 13.60
   assert.equal(settings.jbFirmwareLimit, '13.60');
   assert.equal(typeof settings.jbFirmwareLimit, 'string');
   assert.equal(settings.useRemoteOracle, true);
+  assert.equal(settings.rememberPairing, true);
   assert.equal(settings.uiLayout, 'chill');
   assert.equal(settings.output, path.join(f.root, 'downloads'));
   fs.writeFileSync(f.file, 'oracleHost=192.0.2.42\nuiLayout=chill\nuseRemoteOracle=false\n');
@@ -42,6 +43,20 @@ test('missing and legacy configurations default the JB limit to the string 13.60
   assert.equal(settings.oracleHost, '192.0.2.42');
   assert.equal(settings.uiLayout, 'chill');
   assert.equal(settings.useRemoteOracle, false);
+  assert.equal(settings.rememberPairing, true);
+});
+
+test('remember pairing persists as a boolean and omitted saves retain the preference', t => {
+  const f = fixture(t);
+  for (const enabled of [false, true, false]) {
+    f.api.saveSettings({ ...f.api.loadSettings(), rememberPairing: enabled });
+    assert.match(fs.readFileSync(f.file, 'utf8'), new RegExp(`^rememberPairing=${enabled}$`, 'm'));
+    assert.equal(f.load().loadSettings().rememberPairing, enabled);
+    const legacy = { ...f.api.loadSettings(), uiLayout: 'classic' };
+    delete legacy.rememberPairing;
+    f.api.saveSettings(legacy);
+    assert.equal(f.load().loadSettings().rememberPairing, enabled);
+  }
 });
 
 test('all pre-revision keys migrate while newly saved custom keys persist', t => {

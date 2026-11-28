@@ -1,5 +1,5 @@
 const { loadSkins, getSkinMascot, externalSkinsFolder } = require('./skins.cjs');
-const { resolveMetadata } = require('./download_layout.cjs');
+const { resolveMetadata, readManifestEntry, localSaveFile } = require('./download_layout.cjs');
 const { metadataPath, otherDataPath } = require('./folder_paths.js');
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { spawn } = require('node:child_process');
@@ -113,9 +113,12 @@ function stopActive() {
   stopOracle();
 }
 
+// Keep the storage choice stable during transfers; changes apply on restart.
+const rememberPairing = loadSettings()?.rememberPairing !== false;
 let pairingSessionDirectory;
 
 function pairingSessionRoot() {
+  if (rememberPairing) return app.getPath('userData');
   pairingSessionDirectory ??= fs.mkdtempSync(path.join(app.getPath('temp'), 'garlic-pairing-'));
   return pairingSessionDirectory;
 }
@@ -254,7 +257,9 @@ function startPairing(options) {
       if (!session.completed || code !== 0) finish(new Error(session.error || `Pairing exited with status ${code}`), session);
       else {
         finish(undefined, session);
-        send('paired', { message: 'Pairing saved for this PS5. Return to its home screen, then browse saves.' });
+        send('paired', { message: rememberPairing
+          ? 'Pairing saved for this PS5. Return to its home screen, then browse saves.'
+          : 'PS5 paired for this session. Return to its home screen, then browse saves.' });
       }
     });
   })().catch((error) => {
@@ -673,6 +678,22 @@ ipcMain.handle('dialog:external-zip', async (_event, { output }) => {
 });
 
 ipcMain.handle('transfer:download', (_event, options) => startDownload(options));
+ipcMain.handle('transfer:open-download-folder', (_event, { output, entryId } = {}) => {
+  if (typeof output !== 'string' || !output.trim() || !String(entryId ?? '').trim()
+      || !Number.isSafeInteger(Number(entryId)) || Number(entryId) < 0) {
+    throw new Error('Select a downloaded save to open its location.');
+  }
+  const root = path.resolve(workDir, output);
+  const entry = readManifestEntry(root, entryId);
+  let selected, failure;
+  for (const item of entry.files) {
+    try { selected = localSaveFile(root, entryId, item?.file); break; }
+    catch (error) { failure = error; }
+  }
+  if (!selected) throw failure || new Error('The downloaded save files no longer exist.');
+  shell.showItemInFolder(selected);
+  return selected;
+});
 ipcMain.handle('transfer:pair', (_event, options) => startPairing(options));
 ipcMain.handle('transfer:pair-status', (_event, identity) => {
   if (!identity?.hostId || !identity?.systemVersion) return false;
