@@ -26,18 +26,32 @@ def archive_parts(name):
     return parts
 
 
-def extract_archive(archive, workspace):
+WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)", re.I)
+
+
+def extract_archive(archive, workspace, portable=False):
     archive = Path(archive).expanduser()
     workspace = Path(workspace).expanduser()
     if workspace.exists() and any(workspace.iterdir()):
         raise ValueError("the decrypted workspace is not empty")
     workspace.mkdir(parents=True, exist_ok=True)
     root = workspace.resolve()
+    paths = {}
     with ZipFile(archive) as source:
         for item in source.infolist():
             parts = archive_parts(item.filename)
-            if stat.S_ISLNK(item.external_attr >> 16):
+            if portable or os.name == "nt":
+                for index, part in enumerate(parts, start=1):
+                    if re.search(r'[<>:"|?*\x00-\x1f]', part) or part.endswith((".", " ")) or WINDOWS_DEVICE.match(part):
+                        raise ValueError(f"unsafe archive path: {item.filename!r}")
+                    prefix = "/".join(parts[:index])
+                    if paths.setdefault(prefix.casefold(), prefix) != prefix:
+                        raise ValueError(f"conflicting archive paths: {item.filename!r}")
+            kind = stat.S_IFMT(item.external_attr >> 16)
+            if kind == stat.S_IFLNK:
                 raise ValueError(f"archive links are not supported: {item.filename}")
+            if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+                raise ValueError(f"archive special files are not supported: {item.filename}")
             destination = root.joinpath(*parts)
             destination.resolve().relative_to(root)
             if item.is_dir():
@@ -339,6 +353,7 @@ def main():
     extract = subparsers.add_parser("extract")
     extract.add_argument("archive")
     extract.add_argument("workspace")
+    extract.add_argument("--portable", action="store_true")
     pack = subparsers.add_parser("pack")
     pack.add_argument("workspace")
     pack.add_argument("archive")
@@ -354,7 +369,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "extract":
-            result = extract_archive(args.archive, args.workspace)
+            result = extract_archive(args.archive, args.workspace, portable=args.portable)
             output = {"workspace": str(result)}
         elif args.command == "pack":
             result = pack_workspace(args.workspace, args.archive)

@@ -259,12 +259,18 @@
                     <select id="localUserSelect"><option value="">All users</option></select>
                   </label>
                 </div>
-                <div class="button-row">
+                <div class="button-row local-save-toolbar">
                   <button id="chooseLocalPcFolderBtn" class="secondary" type="button" hidden>Browse folder…</button>
                   <button id="refreshMySavesBtn" class="secondary" type="button">Refresh</button>
-                  <div id="decryptExternalDropZone" class="decrypt-drop-zone" title="Choose a save, or drop one encrypted save ZIP here.">
-                    <button id="decryptExternalBtn" class="secondary" type="button" aria-describedby="decryptExternalDropHint">Decrypt another save…</button>
-                    <span id="decryptExternalDropHint" class="hint">or drop one encrypted ZIP here</span>
+                  <div class="local-save-actions">
+                    <div id="decryptExternalDropZone" class="decrypt-drop-zone" title="Choose a save, or drop one encrypted save ZIP here.">
+                      <button id="decryptExternalBtn" class="secondary" type="button" aria-describedby="decryptExternalDropHint">Decrypt another save…</button>
+                      <span id="decryptExternalDropHint" class="hint">or drop one encrypted ZIP here</span>
+                    </div>
+                    <div id="encryptExternalDropZone" class="decrypt-drop-zone" title="Drop a decrypted folder or ZIP, or click to choose a ZIP.">
+                      <button id="encryptExternalBtn" class="secondary" type="button" aria-describedby="encryptExternalDropHint">Encrypt Your Save</button>
+                      <span id="encryptExternalDropHint" class="hint">or drop a decrypted folder or ZIP here</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -543,6 +549,15 @@
         <input id="targetTitleId" maxlength="9" spellcheck="false" autocomplete="off" placeholder="PPSA12345" aria-describedby="targetTitleIdHint reRegionError">
       </label>
       <p id="targetTitleIdHint" class="hint">Leave blank to keep the title. A changed PPSA exports a new encrypted ZIP.</p>
+      <div id="regionKeystoneDropZone" class="region-keystone-drop">
+        <button id="chooseRegionKeystoneBtn" type="button">Choose keystone…</button>
+        <span class="hint">Drop your region’s keystone here</span>
+      </div>
+      <div class="region-keystone-selection">
+        <span id="regionKeystoneName" class="hint">No replacement keystone selected.</span>
+        <button id="clearRegionKeystoneBtn" type="button" disabled>Clear</button>
+      </div>
+      <p id="regionKeystoneHint" class="hint">Keystone is optional. If the save does not appear on the console, replacing it with your destination region’s keystone may be required.</p>
       <p id="reRegionError" class="account-name-error" role="status" aria-live="polite"></p>
       <div class="modal-actions">
         <button id="applyReRegionBtn" class="btn-primary" type="submit">Apply</button>

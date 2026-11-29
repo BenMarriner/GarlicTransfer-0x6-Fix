@@ -42,12 +42,19 @@ class SaveEditorZipTests(unittest.TestCase):
     def test_extract_rejects_traversal_absolute_paths_and_links(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for index, name in enumerate(("../outside", "/absolute", "C:/drive")):
+            for index, name in enumerate(("../outside", "/absolute", "C:/drive", "C:relative",
+                                          "folder/file:stream", "folder/AUX.dat", "folder./data")):
                 archive = root / f"bad-{index}.zip"
                 with ZipFile(archive, "w") as output:
                     output.writestr(name, b"bad")
                 with self.assertRaisesRegex(ValueError, "unsafe archive path"):
-                    extract_archive(archive, root / f"workspace-{index}")
+                    extract_archive(archive, root / f"workspace-{index}", portable=True)
+            archive = root / "case.zip"
+            with ZipFile(archive, "w") as output:
+                output.writestr("folder/item", b"a")
+                output.writestr("FOLDER/other", b"b")
+            with self.assertRaisesRegex(ValueError, "conflicting archive paths"):
+                extract_archive(archive, root / "case-workspace", portable=True)
             archive = root / "link.zip"
             info = ZipInfo("DATA/link")
             info.create_system = 3

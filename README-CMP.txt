@@ -72,7 +72,8 @@ ReRegion shows the current PPSA and asks for its replacement. Apply commits
 the target; Cancel keeps the previous choice. Leave it blank to clear the
 pending title change. The chosen target is shown below the account controls
 and is applied during encryption. Batch mode applies it to every save.
-ReRegion is also in More and remains local-worker only.
+ReRegion is also available in More. Local mode can retain or replace the
+keystone. GarlicWorker mode requires the target PPSA and region keystone.
 
 LOCAL WORKER SHUTDOWN
 Closing GarlicTransfer requests shutdown of each compatible local helper used
@@ -93,14 +94,14 @@ is reported without sending a stop command to another process. Forced app
 termination or loss of the network cannot guarantee remote shutdown.
 
 PPSA TITLE CHANGES
-In Local files, use the local worker and open a save. Choose ReRegion from
+In Local files, open a save and choose ReRegion from
 the right-click menu or More. Leave Replace with blank to keep the existing
 title, or enter PPSA followed by five digits and Apply. Encrypt and Resign can apply the new title
 while keeping the current Account ID or using the selected target account.
 To resign with Use current ID, first decrypt that selected save so the app can
 read its current Account ID.
 
-The worker validates param.sfo and changes all complete matching source PPSA
+Garlic validates param.sfo and changes all complete matching source PPSA
 references inside its used metadata values. This includes TITLE_ID, CONTENT_ID,
 SAVEDATA_DIRECTORY and binary SFO metadata. It then rebuilds the encrypted
 PS5PARAM metadata through the existing save engine, including CoW saves.
@@ -113,11 +114,17 @@ the target PPSA, then add that folder through the existing upload workflow.
 The Upload button blocks sending the original entry while a different target
 PPSA is selected. Decrypted workspaces retain their original metadata.
 
-This option requires the updated local helper. Older helpers are detected
-before a title-change job is sent. Hosted worker jobs keep their existing
-behavior and do not receive this new parameter. Changing the PPSA does not
-convert game-specific save formats; destination-game compatibility needs a
-console test.
+Local mode supports a PPSA change with the original keystone or a replacement.
+If the save does not appear on the console, replacing the keystone with one
+from the destination region may be required.
+With GarlicWorker enabled, enter the target PPSA and select or drop its PS5
+keystone. Decrypt a save from the destination region and use its
+sce_sys/keystone file. Supported replacements are 96 or 1024 bytes.
+Garlic prepares a private copy with the new PPSA and keystone before using the
+normal encryption job. An encrypted input is decrypted first. Original files
+are retained. Preparation skips original-container sidecars and reuses the
+validated folder scan. A remote batch shows the local-worker requirement
+before ReRegion setup. Game compatibility still needs a console test.
 
 BATCH PPSA CHANGES
 Open a decrypted workspace containing separate save folders, each with its own
@@ -215,12 +222,23 @@ Choose the actual destination PS5 user in the upload dialog; a PC user-folder
 name only groups files and does not set the account ID.
 The editor More-menu fix and upstream save context-menu styles are included.
 
-ZIP DROP DECRYPTION
-Drop one encrypted save ZIP onto Decrypt another save to start decryption.
-The same button still opens the file picker. The current Use GarlicWorker
-setting selects remote or local processing, just like the picker workflow.
-Existing workspace changes still require confirmation before replacement.
-The original ZIP stays in place. Busy or closing apps do not queue a new job.
+ENCRYPT / DECRYPT
+Under Local Files, click Encrypt Your Save to choose a decrypted ZIP, or drop
+a decrypted folder or ZIP on the button. A working copy opens in Edit your save.
+To open an encrypted save, use Decrypt another save directly above it or drop
+one encrypted ZIP there. The Use GarlicWorker setting selects remote or local
+processing. Garlic asks before replacing an open workspace with unsaved edits.
+Each decrypted save needs chives.json, sce_sys/param.sfo and sce_sys/keystone.
+Use the editor's current ID or a saved account. ReRegion accepts an optional
+keystone in local mode and requires the destination keystone with GarlicWorker.
+Save & encrypt writes the encrypted result to the Local PC saves
+folder. If the selected folder is for another game or account, choose the parent
+Saves folder when prompted. Cancel keeps the editor open. The Local Files list
+updates as soon as another folder is chosen. Garlic reads the source account
+and PPSA from the save root param.sfo and uses the chosen account and region.
+Garlic checks required metadata and output-name conflicts before encryption.
+Existing saves and conflicting .bin companion names are reported before the
+worker starts.
 
 LOCAL SAVE PROCESSING
 With Use GarlicWorker off, Decrypt/Encrypt/Resign use your local PS5.

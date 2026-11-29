@@ -69,6 +69,22 @@ test('workspace editing preserves bytes and reads account ID', async () => {
   );
 });
 
+test('workspace details prefer the save root SFO over a nested game file', async t => {
+  const workspace = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'garlic-editor-root-sfo-'));
+  t.after(() => fsPromises.rm(workspace, { recursive: true, force: true }));
+  const system = path.join(workspace, 'sce_sys');
+  const nested = path.join(workspace, 'payload', 'sce_sys');
+  await fsPromises.mkdir(system);
+  await fsPromises.mkdir(nested, { recursive: true });
+  await fsPromises.writeFile(path.join(nested, 'param.sfo'), makeSfo('8877665544332211', 'PPSA99999'));
+  await fsPromises.writeFile(path.join(system, 'param.sfo'), makeSfo('0102030405060708', 'PPSA12345'));
+  await fsPromises.writeFile(path.join(workspace, 'chives.json'), '{}');
+  const info = await workspaceInfo(workspace);
+  assert.equal(info.accountId, '0102030405060708');
+  assert.equal(info.titleId, 'PPSA12345');
+  assert.ok(info.files.some(file => file.path === 'payload/sce_sys/param.sfo'));
+});
+
 test('workspace info finds and protects per-save chives metadata', async () => {
   const parent = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'garlic-editor-chives-'));
   const workspace = await makeWorkspace(parent);

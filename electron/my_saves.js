@@ -2,7 +2,7 @@ const myControls = {};
 for (const id of [
   'mySavesTab', 'mySaveEntries', 'myTitleEntries', 'myTitleList', 'myTitleSaveList',
   'mySavesBackBtn', 'mySavesLibraryLabel', 'mySavesSearch', 'mySavesSearchCount', 'localConsoleSelect', 'localUserSelect', 'chooseLocalPcFolderBtn', 'localPcFolderLabel',
-  'refreshMySavesBtn', 'decryptExternalBtn', 'selectedSavePanel',
+  'refreshMySavesBtn', 'decryptExternalBtn', 'encryptExternalBtn', 'selectedSavePanel',
   'selectedSaveName', 'selectedSaveDetails', 'mySaveDecryptBtn', 'mySaveResignBtn', 'mySaveExportBtn',
   'saveMoreBtn', 'saveMoreOptions', 'decryptExportBtn', 'saveEncryptFileBtn',
   'uploadSaveBtn', 'uploadEncryptedBtn', 'workspaceMoreBtn', 'workspaceMoreOptions', 'fileMoreBtn', 'fileMoreOptions',
@@ -14,7 +14,8 @@ for (const id of [
   'editorFileName', 'editorMode', 'editorScroll', 'editorScrollTrack', 'fileEditor', 'editorHint', 'editorSearch', 'editorFindNext',
   'editorOffset', 'editorGoOffset', 'editorRevert', 'editorByteCount', 'saveFileBtn', 'downloadFileBtn',
   'replaceFileBtn', 'deleteFileBtn', 'mySavesStatus', 'mySavesLog',
-  'targetTitleId', 'targetTitleIdHint',
+  'targetTitleId', 'targetTitleIdHint', 'chooseRegionKeystoneBtn', 'clearRegionKeystoneBtn',
+  'regionKeystoneDropZone', 'regionKeystoneName', 'regionKeystoneHint',
   'fileEditorDialog', 'closeFileEditorBtn', 'editorStatus', 'reRegionBtn', 'resignReRegionBtn',
   'reRegionDialog', 'reRegionForm', 'reRegionCurrentTitle', 'reRegionError', 'applyReRegionBtn', 'cancelReRegionBtn', 'workspaceTargetTitle',
 ]) myControls[id] = document.getElementById(id);
@@ -73,12 +74,15 @@ let selectedLocalSave = null;
 let decryptedWorkspace = null;
 let decryptedArchive = null;
 let decryptedTemporaryId = null;
+let encryptToLocalPc = false;
 let workspaceDetails = null;
 let accountWorkspace = null;
 let selectedWorkspaceFile = null;
 let selectedWorkspacePath = '';
 let editorOpener = null;
 let reRegionDraft = null;
+let regionKeystone = null;
+let regionKeystoneLoading = false;
 let selectedFileBytes = null;
 let editorDirty = false;
 let workspaceModified = false;
@@ -150,34 +154,61 @@ document.addEventListener('transfer-state-changed', () => {
 // Function = Title Selection
 function updateTitleControls() {
   const remote = controls.useRemoteOracle.checked;
-  const disabled = remote || saveControlsBlocked();
+  const remoteBatch = remote && workspaceSaves().length > 0;
+  const batchHint = uiText('Use the local worker to encrypt a batch of decrypted saves.');
+  const blocked = saveControlsBlocked();
+  const disabled = blocked || regionKeystoneLoading;
   myControls.targetTitleId.disabled = disabled;
   myControls.applyReRegionBtn.disabled = disabled;
-  myControls.reRegionBtn.disabled = disabled || !decryptedWorkspace;
+  myControls.reRegionBtn.disabled = disabled || !decryptedWorkspace || remoteBatch;
+  myControls.reRegionBtn.title = remoteBatch ? batchHint : '';
   myControls.resignReRegionBtn.disabled = disabled || !selectedLocalSave;
-  myControls.cancelReRegionBtn.disabled = saveControlsBlocked();
-  myControls.targetTitleIdHint.textContent = remote
-    ? uiText('Use the local worker to change the PPSA title.')
+  myControls.cancelReRegionBtn.disabled = blocked;
+  myControls.chooseRegionKeystoneBtn.disabled = disabled;
+  myControls.clearRegionKeystoneBtn.disabled = disabled || !regionKeystone;
+  myControls.targetTitleIdHint.textContent = remoteBatch && reRegionDraft?.workspace !== false
+    ? batchHint : remote
+    ? uiText('Enter the target PPSA and choose its region keystone before encrypting.')
+    : encryptToLocalPc ? uiText('Leave blank to keep the title. The encrypted save will use this PPSA in Local PC.')
     : uiText('Leave blank to keep the title. A changed PPSA exports a new encrypted ZIP.');
+  myControls.regionKeystoneHint.textContent = remote
+    ? uiText('Decrypt a save from your destination region and use its sce_sys/keystone file to ReRegion this save.')
+    : uiText('Keystone is optional. If the save does not appear on the console, replacing it with your destination region’s keystone may be required.');
+  myControls.regionKeystoneName.textContent = regionKeystone?.name || uiText('No replacement keystone selected.');
   const title = myControls.targetTitleId.value.trim().toUpperCase();
-  myControls.workspaceTargetTitle.hidden = !title || remote;
-  myControls.workspaceTargetTitle.textContent = title ? uiText`ReRegion to ${title} when encrypting` : '';
+  myControls.workspaceTargetTitle.hidden = !title && !regionKeystone;
+  myControls.workspaceTargetTitle.textContent = title ? uiText`ReRegion to ${title} when encrypting`
+    : regionKeystone ? uiText('Replace the keystone when encrypting') : '';
+}
+
+// Function = Region Reset
+function resetRegionSelection() {
+  myControls.targetTitleId.value = '';
+  regionKeystone = null;
+  updateTitleControls();
 }
 
 // Function = Region Dialog
 function openReRegion(opener = document.activeElement) {
+  const workspace = opener !== myControls.saveMoreBtn;
+  if (workspace && controls.useRemoteOracle.checked && workspaceSaves().length) {
+    myStatus(uiText('Use the local worker to encrypt a batch of decrypted saves.'));
+    return;
+  }
   if (myControls.targetTitleId.disabled || (!decryptedWorkspace && !selectedLocalSave) || reRegionDraft) return;
   closeExportMenu();
-  reRegionDraft = { value: myControls.targetTitleId.value, opener };
-  const sources = workspaceSaves().map(save => save.titleId);
-  const titles = [...new Set(sources.length ? sources : [workspaceDetails?.titleId || selectedLocalSave?.entry.title || ''])].filter(Boolean);
+  reRegionDraft = { value: myControls.targetTitleId.value, keystone: regionKeystone, opener, workspace };
+  const sources = workspace ? workspaceSaves().map(save => save.titleId) : [];
+  const currentTitle = workspace ? workspaceDetails?.titleId || selectedLocalSave?.entry.title : selectedLocalSave?.entry.title;
+  const titles = [...new Set(sources.length ? sources : [currentTitle || ''])].filter(Boolean);
   myControls.reRegionCurrentTitle.textContent = titles.length > 1 ? uiText('Multiple PPSAs') : titles[0] || uiText('Not available');
   myControls.reRegionCurrentTitle.title = titles.join(', ');
   const scope = myControls.reRegionScope;
-  scope.hidden = workspaceSaves().length < 2;
-  scope.textContent = workspaceSaves().length > 1 ? uiText`Applies to all ${workspaceSaves().length} saves when encrypting.` : '';
+  scope.hidden = sources.length < 2;
+  scope.textContent = sources.length > 1 ? uiText`Applies to all ${sources.length} saves when encrypting.` : '';
   myControls.reRegionError.textContent = '';
   myControls.targetTitleId.removeAttribute('aria-invalid');
+  updateTitleControls();
   openSaveDialog(myControls.reRegionDialog);
   myControls.targetTitleId.focus();
   myControls.targetTitleId.select();
@@ -188,7 +219,12 @@ function closeReRegion(restore = true) {
   if (!reRegionDraft) return;
   const previous = reRegionDraft;
   reRegionDraft = null;
-  if (restore) myControls.targetTitleId.value = previous.value;
+  regionKeystoneLoading = false;
+  if (restore) {
+    myControls.targetTitleId.value = previous.value;
+    regionKeystone = previous.keystone;
+  }
+  myControls.regionKeystoneDropZone.classList.remove('drag-active');
   closeSaveDialog(myControls.reRegionDialog);
   updateTitleControls();
   if (previous.opener?.isConnected) previous.opener.focus();
@@ -207,16 +243,91 @@ function closeSaveDialog(dialog) {
   else dialog.removeAttribute('open');
 }
 
+// Function = Choose Keystone
+async function chooseRegionKeystone(filePath) {
+  if (!reRegionDraft || saveControlsBlocked() || regionKeystoneLoading) return;
+  const draft = reRegionDraft;
+  regionKeystoneLoading = true;
+  myControls.reRegionError.textContent = '';
+  updateTitleControls();
+  try {
+    const selected = filePath ? await window.saveEditor.readKeystone(filePath) : await window.saveEditor.chooseKeystone();
+    if (reRegionDraft !== draft || saveControlsBlocked() || !selected) return;
+    if (typeof selected.data !== 'string' || !selected.data || typeof selected.name !== 'string') {
+      throw new Error('Choose a valid PS5 keystone file.');
+    }
+    regionKeystone = selected;
+  } catch (error) {
+    if (reRegionDraft === draft) myControls.reRegionError.textContent = uiText(error.message);
+  } finally {
+    if (reRegionDraft === draft) {
+      regionKeystoneLoading = false;
+      updateTitleControls();
+    }
+  }
+}
+
+myControls.chooseRegionKeystoneBtn.addEventListener('click', () => chooseRegionKeystone());
+myControls.clearRegionKeystoneBtn.addEventListener('click', () => {
+  if (saveControlsBlocked() || regionKeystoneLoading) return;
+  regionKeystone = null;
+  myControls.reRegionError.textContent = '';
+  updateTitleControls();
+});
+myControls.targetTitleId.addEventListener('input', () => {
+  myControls.targetTitleId.value = myControls.targetTitleId.value.toUpperCase();
+  myControls.targetTitleId.removeAttribute('aria-invalid');
+  myControls.reRegionError.textContent = '';
+});
+
+// Function = Keystone Drop
+{
+  const zone = myControls.regionKeystoneDropZone;
+  const filesDragged = event => Array.from(event.dataTransfer?.types || []).includes('Files') || event.dataTransfer?.files?.length;
+  for (const type of ['dragenter', 'dragover']) zone.addEventListener(type, event => {
+    if (!filesDragged(event)) return;
+    event.preventDefault(); event.stopPropagation();
+    const ready = Boolean(reRegionDraft) && !saveControlsBlocked() && !regionKeystoneLoading;
+    const valid = !event.dataTransfer.files?.length || event.dataTransfer.files.length === 1;
+    event.dataTransfer.dropEffect = ready && valid ? 'copy' : 'none';
+    zone.classList.toggle('drag-active', ready && valid);
+  });
+  zone.addEventListener('dragleave', event => {
+    if (zone.contains(event.relatedTarget)) return;
+    zone.classList.remove('drag-active');
+  });
+  zone.addEventListener('drop', event => {
+    event.preventDefault(); event.stopPropagation();
+    zone.classList.remove('drag-active');
+    if (!reRegionDraft || saveControlsBlocked() || regionKeystoneLoading) return;
+    const files = Array.from(event.dataTransfer?.files || []);
+    if (files.length !== 1) {
+      myControls.reRegionError.textContent = uiText('Drop one PS5 keystone file at a time.');
+      return;
+    }
+    if (typeof files[0].path !== 'string' || !files[0].path.trim()) {
+      myControls.reRegionError.textContent = uiText('This keystone has no local file path. Drop it from your file manager.');
+      return;
+    }
+    void chooseRegionKeystone(files[0].path);
+  });
+}
+
 myControls.reRegionBtn.addEventListener('click', () => openReRegion(myControls.workspaceMoreBtn));
 myControls.resignReRegionBtn.addEventListener('click', () => openReRegion(myControls.saveMoreBtn));
 myControls.reRegionForm.addEventListener('submit', event => {
   event.preventDefault();
   if (!reRegionDraft || myControls.applyReRegionBtn.disabled) return;
   const title = myControls.targetTitleId.value.trim().toUpperCase();
-  if (title && !/^PPSA\d{5}$/.test(title)) {
+  const remote = controls.useRemoteOracle.checked;
+  if ((title && !/^PPSA\d{5}$/.test(title)) || (remote && regionKeystone && !title)) {
     myControls.reRegionError.textContent = uiText('Enter PPSA followed by five digits, for example PPSA12345.');
     myControls.targetTitleId.setAttribute('aria-invalid', 'true');
     myControls.targetTitleId.focus();
+    return;
+  }
+  if (remote && title && !regionKeystone) {
+    myControls.reRegionError.textContent = uiText('Choose the target region keystone before using GarlicWorker for ReRegion.');
     return;
   }
   myControls.targetTitleId.value = title;
@@ -230,12 +341,16 @@ myControls.reRegionDialog.addEventListener('keydown', event => {
 });
 
 function selectedTargetTitleId(sourceTitleId, saves = []) {
-  if (controls.useRemoteOracle.checked) return '';
   const title = myControls.targetTitleId.value.trim().toUpperCase();
-  if (!title) return '';
+  if (!title) {
+    if (controls.useRemoteOracle.checked && regionKeystone) throw new Error('Enter the target PPSA before using GarlicWorker for ReRegion.');
+    return '';
+  }
   if (!/^PPSA\d{5}$/.test(title)) throw new Error('Enter a target title as PPSA followed by five digits, for example PPSA12345.');
+  if (controls.useRemoteOracle.checked && !regionKeystone) throw new Error('Choose the target region keystone before using GarlicWorker for ReRegion.');
   myControls.targetTitleId.value = title;
   const sources = saves.map(save => save.titleId);
+  if (regionKeystone) return title;
   return (sources.length ? sources : [sourceTitleId]).every(source => title === String(source || '').toUpperCase()) ? '' : title;
 }
 
@@ -254,7 +369,10 @@ function workspaceAccountId() {
 
 for (const control of [controls.useRemoteOracle, document.getElementById('cmpWorker')]) {
   control?.addEventListener('change', () => {
-    if (controls.useRemoteOracle.checked) { closeReRegion(); myControls.targetTitleId.value = ''; }
+    if (reRegionDraft?.workspace && controls.useRemoteOracle.checked && workspaceSaves().length) {
+      closeReRegion();
+      myStatus(uiText('Use the local worker to encrypt a batch of decrypted saves.'));
+    }
     updateTitleControls();
   });
 }
@@ -621,7 +739,7 @@ myControls.mySavesBackBtn.addEventListener('click', () => {
 
 // Function = Save Selection
 function applyMySaveSelection(save) {
-  if (!selectedLocalSave || localSaveKey(selectedLocalSave) !== localSaveKey(save)) myControls.targetTitleId.value = '';
+  if (!selectedLocalSave || localSaveKey(selectedLocalSave) !== localSaveKey(save)) resetRegionSelection();
   selectedLocalSave = save;
   myControls.selectedSavePanel.hidden = false;
   myControls.selectedSaveName.textContent = save.entry.name || save.entry.title;
@@ -805,6 +923,7 @@ function saveControlsBlocked() {
 // Function = Editor Controls
 function updateMyFileActions() {
   const blocked = saveControlsBlocked();
+  myControls.encryptExternalBtn.disabled = blocked;
   const readOnly = Boolean(selectedWorkspaceFile?.readOnly);
   const editable = !blocked && selectedWorkspaceFile && !readOnly;
   const encryptionBlocked = blocked || !decryptedWorkspace || Boolean(workspaceDetails?.batchError);
@@ -826,7 +945,7 @@ workspaceTree = window.WorkspaceTree?.create(document, myControls.workspaceFiles
   onSelect: file => { selectedWorkspacePath = file.path; },
   getWorkspaceActions: () => [
     { action: 'add-account', label: 'Add Account…', disabled: myControls.addCurrentAccountBtn.disabled, title: myControls.addCurrentAccountBtn.title },
-    { action: 'reregion', label: 'ReRegion…', disabled: myControls.reRegionBtn.disabled, title: controls.useRemoteOracle.checked ? uiText('Use the local worker to change the PPSA title.') : '' },
+    { action: 'reregion', label: 'ReRegion…', disabled: myControls.reRegionBtn.disabled, title: myControls.reRegionBtn.title },
   ],
   onOpen: file => runMyOperation(() => openWorkspaceFile(file)),
   onAction: (action, file) => {
@@ -872,7 +991,7 @@ function renderWorkspace() {
   renderWorkspaceSummary(saves);
   myControls.encryptSaveBtn.textContent = saves.length ? uiText`Encrypt all ${saves.length} saves` : uiText('Save & encrypt');
   const newAccountWorkspace = accountWorkspace !== decryptedWorkspace;
-  if (newAccountWorkspace) myControls.targetTitleId.value = '';
+  if (newAccountWorkspace) resetRegionSelection();
   accountWorkspace = decryptedWorkspace;
   const currentAccountId = workspaceAccountId();
   savedAccounts?.setCurrentAccount(currentAccountId);
@@ -1274,13 +1393,14 @@ async function closeMyWorkspace(confirmed = false) {
     && !await confirmSaveAction('Discard changes that have not been encrypted and close the decrypted files?')) return;
   const temporaryId = decryptedTemporaryId;
   decryptedTemporaryId = null;
+  encryptToLocalPc = false;
   decryptedWorkspace = null;
   decryptedArchive = null;
   workspaceDetails = null;
   hideEditorWindow();
   closeReRegion();
   selectedWorkspacePath = '';
-  myControls.targetTitleId.value = '';
+  resetRegionSelection();
   workspaceTree?.reset();
   accountWorkspace = null;
   workspaceModified = false;
@@ -1290,7 +1410,7 @@ async function closeMyWorkspace(confirmed = false) {
   myControls.workspaceAccountId.hidden = false;
   myControls.workspaceBatchAccountId.hidden = true;
   goToLibraryStep(selectedLocalSave ? 1 : 0);
-  myStatus(uiText('Decrypted files closed. Your original save is still selected.'));
+  myStatus(selectedLocalSave ? uiText('Decrypted files closed. Your original save is still selected.') : uiText('Decrypted files closed.'));
   void releaseSaveTemporary(temporaryId);
 }
 
@@ -1307,27 +1427,52 @@ async function decryptInputs(inputs, { external = false } = {}) {
     ...saveJobOptions(),
   });
   if (!result) return false;
+  await openSaveWorkspace(result, external, false);
+  myStatus(uiText('Your save is decrypted. Select a file to edit, or export the decrypted ZIP.'));
+  myLog(uiText('Decrypted files are ready to edit.'));
+  return true;
+}
+
+// Function = Open Editor
+async function openSaveWorkspace(result, external, saveToPc) {
   const previousTemporaryId = decryptedTemporaryId;
   decryptedTemporaryId = result.temporaryId || null;
+  encryptToLocalPc = saveToPc;
   if (external) {
     selectedLocalSave = null;
     myControls.selectedSavePanel.hidden = true;
   }
   decryptedWorkspace = result.workspace;
-  decryptedArchive = result.archivePath;
+  decryptedArchive = saveToPc ? result.workspace : result.archivePath;
   workspaceDetails = result.info;
   hideEditorWindow();
   closeReRegion();
   selectedWorkspacePath = '';
-  myControls.targetTitleId.value = '';
+  resetRegionSelection();
   workspaceModified = false;
   renderWorkspace();
-  myStatus(uiText('Your save is decrypted. Select a file to edit, or export the decrypted ZIP.'));
-  myLog(uiText('Decrypted files are ready to edit.'));
   if (previousTemporaryId !== decryptedTemporaryId) await releaseSaveTemporary(previousTemporaryId);
-  return true;
 }
 
+// Function = Open Decrypted Save
+async function openExternalEncrypt(droppedPath) {
+  const opened = await runMyOperation(async () => {
+    const input = droppedPath || await window.saveEditor.chooseSaveZip();
+    if (!input) return false;
+    if (decryptedWorkspace && !await confirmSaveAction(editorDirty || workspaceModified
+      ? 'Discard changes that have not been encrypted and open another save?'
+      : 'Close the current decrypted files and open another save?')) return false;
+    myStatus(uiText('Opening decrypted save…'));
+    const result = await window.saveEditor.prepareExternalEncrypt(input);
+    if (!result) return false;
+    await openSaveWorkspace(result, true, true);
+    myStatus(uiText('Edit your save, then use Save & encrypt to write it to Local PC.'));
+    return true;
+  });
+  if (opened) myControls.encryptSaveBtn.focus();
+}
+
+myControls.encryptExternalBtn.addEventListener('click', () => openExternalEncrypt());
 myControls.refreshMySavesBtn.addEventListener('click', () => runMyOperation(async () => {
   await loadLocalProfiles();
   myStatus(mySaves.length ? uiText`Found ${mySaves.length} local save file(s).` : emptyLocalMessage());
@@ -1338,82 +1483,80 @@ myControls.decryptExternalBtn.addEventListener('click', () => runMyOperation(asy
   await decryptInputs(inputs, { external: true });
 }));
 
-// Function = Save ZIP Drop
+// Function = Save Drop Targets
 {
-  const zone = document.getElementById('decryptExternalDropZone');
-  let dragDepth = 0;
-  const available = () => !accountClosing && !mySaveOperation && !activeTransfer && !browseSessionActive;
+  const zones = [
+    [document.getElementById('decryptExternalDropZone'), true],
+    [document.getElementById('encryptExternalDropZone'), false],
+  ];
   const fileDrag = event => {
     const transfer = event.dataTransfer;
     return Boolean(transfer && (Array.from(transfer.types || []).includes('Files')
       || transfer.files?.length || Array.from(transfer.items || []).some(item => item.kind === 'file')));
   };
-  const clear = () => { dragDepth = 0; zone?.classList.remove('drag-active'); };
-  const preview = event => {
-    const files = Array.from(event.dataTransfer.files || []);
-    if (files.length) return files.length === 1 && /\.zip$/i.test(files[0].name);
-    const items = Array.from(event.dataTransfer.items || []).filter(item => item.kind === 'file');
-    return items.length <= 1;
+  let activeZone = null, dragDepth = 0;
+  const clear = () => {
+    activeZone?.classList.remove('drag-active');
+    activeZone = null; dragDepth = 0;
   };
-  const highlight = event => {
-    const ready = available();
-    zone.classList.toggle('drag-active', ready && preview(event));
-    event.dataTransfer.dropEffect = ready ? 'copy' : 'none';
-  };
-  zone?.addEventListener('dragenter', event => {
-    if (!fileDrag(event)) return;
-    event.preventDefault(); event.stopPropagation();
-    dragDepth++;
-    highlight(event);
-  });
-  zone?.addEventListener('dragover', event => {
-    if (!fileDrag(event)) return;
-    event.preventDefault(); event.stopPropagation();
-    highlight(event);
-  });
-  zone?.addEventListener('dragleave', event => {
-    if (!fileDrag(event) && !dragDepth) return;
-    event.preventDefault(); event.stopPropagation();
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (!dragDepth) clear();
-  });
-  zone?.addEventListener('drop', event => {
-    clear();
-    if (!fileDrag(event)) return;
-    event.preventDefault(); event.stopPropagation();
-    if (!available()) {
-      myStatus(uiText('Finish the current transfer or save operation first.'));
-      return;
-    }
-    const files = Array.from(event.dataTransfer.files || []);
-    if (files.length !== 1) {
-      myStatus(uiText('Drop one encrypted save ZIP at a time.'));
-      return;
-    }
-    const file = files[0];
-    if (!/\.zip$/i.test(file.name)) {
-      myStatus(uiText('Drop an encrypted save ZIP (.zip).'));
-      return;
-    }
-    if (typeof file.path !== 'string' || !file.path.trim()) {
-      myStatus(uiText('This ZIP has no local file path. Drop it from your file manager.'));
-      return;
-    }
-    void runMyOperation(() => decryptInputs([file.path], { external: true }));
-  });
+  for (const [zone, decrypt] of zones) {
+    if (!zone) continue;
+    const highlight = event => {
+      const files = Array.from(event.dataTransfer.files || []);
+      const items = Array.from(event.dataTransfer.items || []).filter(item => item.kind === 'file');
+      const valid = files.length ? files.length === 1 && (!decrypt || /\.zip$/i.test(files[0].name)) : items.length <= 1;
+      const canDrop = valid && !saveControlsBlocked();
+      zone.classList.toggle('drag-active', canDrop);
+      event.dataTransfer.dropEffect = canDrop ? 'copy' : 'none';
+    };
+    zone.addEventListener('dragenter', event => {
+      if (!fileDrag(event)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (zone !== activeZone) { clear(); activeZone = zone; }
+      dragDepth++;
+      highlight(event);
+    });
+    zone.addEventListener('dragover', event => {
+      if (!fileDrag(event)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (zone !== activeZone) { clear(); activeZone = zone; }
+      highlight(event);
+    });
+    zone.addEventListener('dragleave', event => {
+      if (activeZone !== zone) return;
+      event.preventDefault(); event.stopPropagation();
+      if (--dragDepth <= 0) clear();
+    });
+    zone.addEventListener('drop', event => {
+      clear();
+      if (!fileDrag(event)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (saveControlsBlocked()) { myStatus(uiText('Finish the current transfer or save operation first.')); return; }
+      const files = Array.from(event.dataTransfer.files || []);
+      if (files.length !== 1) {
+        myStatus(decrypt ? uiText('Drop one encrypted save ZIP at a time.') : uiText('Drop one save folder or ZIP at a time.'));
+        return;
+      }
+      const [file] = files;
+      if (decrypt && !/\.zip$/i.test(file.name)) { myStatus(uiText('Drop an encrypted save ZIP (.zip).')); return; }
+      if (typeof file.path !== 'string' || !file.path.trim()) {
+        myStatus(decrypt ? uiText('This ZIP has no local file path. Drop it from your file manager.')
+          : uiText('This item has no local file path. Drop it from your file manager.'));
+        return;
+      }
+      if (decrypt) void runMyOperation(() => decryptInputs([file.path], { external: true }));
+      else void openExternalEncrypt(file.path);
+    });
+  }
   document.addEventListener('dragover', event => {
     if (!fileDrag(event)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'none';
     clear();
   });
-  document.addEventListener('drop', event => {
-    if (!fileDrag(event)) return;
-    event.preventDefault();
-    clear();
-  });
+  document.addEventListener('drop', event => { if (fileDrag(event)) { event.preventDefault(); clear(); } });
   document.addEventListener('dragend', clear);
-  document.addEventListener('transfer-state-changed', () => { if (!available()) clear(); });
+  document.addEventListener('transfer-state-changed', () => { if (saveControlsBlocked()) clear(); });
   window.addEventListener('blur', clear);
 }
 
@@ -1424,6 +1567,10 @@ myControls.mySaveDecryptBtn.addEventListener('click', () => runMyOperation(async
 }));
 
 async function uploadCurrentSave() {
+  if (encryptToLocalPc) {
+    myStatus(uiText('Use Save & encrypt, then select the encrypted save in Local PC to upload.'));
+    return;
+  }
   if (workspaceSaves().length) {
     myStatus(uiText('Extract the encrypted batch ZIP and add its saves to Local files before uploading.'));
     return;
@@ -1431,8 +1578,12 @@ async function uploadCurrentSave() {
   if (accountClosing || !selectedLocalSave) return;
   const targetTitle = myControls.targetTitleId.value.trim().toUpperCase();
   const sourceTitle = String(workspaceDetails?.titleId || selectedLocalSave.entry.title || '').toUpperCase();
-  if (!controls.useRemoteOracle.checked && targetTitle && targetTitle !== sourceTitle) {
+  if (targetTitle && targetTitle !== sourceTitle) {
     myStatus(uiText('Export the encrypted PPSA copy and add it under its target PPSA before uploading.'));
+    return;
+  }
+  if (regionKeystone) {
+    myStatus(uiText('Export the encrypted region copy and add it to Local files before uploading.'));
     return;
   }
   let selection;
@@ -1518,8 +1669,9 @@ myControls.confirmResignBtn.addEventListener('click', () => runMyOperation(async
   if (!selectedLocalSave) return;
   await savedAccounts?.waitForChanges();
   const targetTitleId = selectedTargetTitleId(selectedLocalSave.entry.title);
+  const replacementKeystone = regionKeystone?.data;
   const useCurrent = savedAccounts?.isUsingCurrent();
-  if (useCurrent && !targetTitleId) {
+  if (useCurrent && !targetTitleId && !replacementKeystone) {
     myStatus(uiText('Uncheck Use current ID and choose a target account before resigning.'));
     return;
   }
@@ -1541,6 +1693,7 @@ myControls.confirmResignBtn.addEventListener('click', () => runMyOperation(async
     operation: 'resign', inputs, accountId, output, platform: 'ps5',
     ...saveJobOptions(),
     ...(targetTitleId ? { targetTitleId } : {}),
+    ...(replacementKeystone ? { replacementKeystone } : {}),
   });
   if (result) {
     myControls.resignPanel.hidden = true;
@@ -1568,6 +1721,50 @@ myControls.addFilesBtn.addEventListener('click', () => runMyOperation(async () =
 
 myControls.encryptSaveBtn.addEventListener('click', () => runMyOperation(encryptWorkspace));
 
+// Function = Encrypt to Local PC
+async function encryptExternalToPc(accountOptions) {
+  const job = { temporaryId: decryptedTemporaryId, platform: 'ps5', ...saveJobOptions(), ...accountOptions };
+  const cancellation = myCancellationSequence;
+  let { root } = await window.saveTransfer.localPcState();
+  let folderIssue;
+  while (cancellation === myCancellationSequence) {
+    if (!root || folderIssue) {
+      myStatus(uiText('Choose a Local PC saves folder to finish encrypting.'));
+      const picked = await window.saveTransfer.chooseLocalPcFolder(folderIssue);
+      if (!picked?.root || cancellation !== myCancellationSequence) return null;
+      root = picked.root;
+      if (localPcMode) {
+        ++localProfileRequest;
+        ++cmpLocalRequest;
+        cmpLayout.resetLibrary();
+        selectedTitle = null;
+        selectedLocalSave = null;
+        myControls.selectedSavePanel.hidden = true;
+        myControls.localUserSelect.value = '';
+        loadedLocalPath = root;
+        myControls.localPcFolderLabel.textContent = root;
+        await refreshMySaves(picked);
+      }
+    }
+    myStatus(uiText('Encrypting to Local PC…'));
+    const result = await window.saveEditor.encryptExternal({ ...job, localRoot: root });
+    if (!result) return null;
+    if (result.needsLocalFolder) {
+      folderIssue = result;
+      continue;
+    }
+    workspaceModified = false;
+    if (localPcMode) {
+      try { await refreshMySaves(); }
+      catch (error) { myLog(uiText`Could not refresh Local PC: ${error.message}`); }
+    }
+    myStatus(uiText`Saved ${result.saveCount} encrypted save(s) to ${root}.`);
+    for (const destination of result.paths) myLog(uiText`Encrypted copy: ${destination}`);
+    return result;
+  }
+  return null;
+}
+
 async function encryptWorkspace() {
   if (!decryptedWorkspace || workspaceDetails?.batchError) return null;
   await savedAccounts?.waitForChanges();
@@ -1578,15 +1775,17 @@ async function encryptWorkspace() {
     return null;
   }
   const targetTitleId = selectedTargetTitleId(workspaceDetails?.titleId || selectedLocalSave?.entry.title, saves);
+  const replacementKeystone = regionKeystone?.data;
   const useCurrentAccount = Boolean(savedAccounts?.isUsingCurrent());
   const accountId = savedAccounts?.getTargetId(myControls.encryptAccountId.value.trim()) || myControls.encryptAccountId.value.trim();
   if (!(batch && useCurrentAccount) && !/^[0-9a-f]{16}$/i.test(accountId)) {
     myStatus(uiText('Enter a 16-digit hexadecimal account ID before encrypting.'));
     return null;
   }
+  if (encryptToLocalPc) return encryptExternalToPc({ accountId, useCurrentAccount, targetTitleId, ...(replacementKeystone ? { replacementKeystone } : {}) });
   myStatus(batch ? uiText`Encrypting ${saves.length} saves…` : uiText('Encrypting your edited save…'));
   let result;
-  const replaceOriginal = Boolean(selectedLocalSave && !targetTitleId && !batch);
+  const replaceOriginal = Boolean(selectedLocalSave && !targetTitleId && !replacementKeystone && !batch);
   if (replaceOriginal) {
     if (!await confirmSaveAction(`Replace ${selectedLocalSave.file.file} with your edited save? A backup will be created first.`)) return null;
     const pc = selectedLocalSave.entry.localSource === 'pc';
@@ -1617,6 +1816,7 @@ async function encryptWorkspace() {
       ...saveJobOptions(),
       useCurrentAccount,
       ...(targetTitleId ? { targetTitleId } : {}),
+      ...(replacementKeystone ? { replacementKeystone } : {}),
     });
   }
   if (result) {

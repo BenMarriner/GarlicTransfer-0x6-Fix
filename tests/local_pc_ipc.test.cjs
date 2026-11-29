@@ -16,6 +16,7 @@ function mainFixture(t) {
   class Store {
     constructor(options) { calls.push(['constructor', options]); }
     async inventory() { calls.push(['inventory']); return inventory; }
+    async status() { return { root: path.join(root, 'Saves', 'PPSA11111') }; }
     async setRoot(folder) { calls.push(['setRoot', folder]); return inventory; }
     async setActive(selected) { calls.push(['setActive', selected]); }
     async prepareUpload(id) { calls.push(['prepareUpload', id]); return { folder: '/staged', titleId: 'PPSA12345', files: ['sdimg_DATA'] }; }
@@ -56,6 +57,20 @@ test('PC source IPC returns title names and keeps folder, active mode and upload
   const configuration = calls.find(call => call[0] === 'constructor')[1];
   assert.equal(configuration.stateFile, path.join(root, 'local-pc.json'));
   assert.equal(configuration.backupRoot, path.join(root, 'local-pc', 'backups'));
+});
+
+test('the encryption folder picker opens at the parent and identifies the target game', async t => {
+  const { handlers, calls, root, dialog } = mainFixture(t);
+  let options;
+  dialog.showOpenDialog = async (_window, choice) => {
+    options = choice;
+    return { canceled: true, filePaths: [] };
+  };
+  const pick = handlers.get('local-pc:choose-folder');
+  assert.equal(await pick(null, { needsLocalFolder: true, reason: 'game', targetTitleId: 'PPSA22222' }), null);
+  assert.equal(options.defaultPath, path.join(root, 'Saves'));
+  assert.match(options.title, /PPSA22222/);
+  assert.ok(!calls.some(([operation]) => operation === 'setRoot'));
 });
 
 test('PC export and replacement use the selected entry and leave the replacement source distinct from its mode', async (t) => {

@@ -9,6 +9,8 @@ const { pipeline } = require('node:stream/promises');
 const { isIP } = require('node:net');
 const { runLocalWorkerJob } = require('./local_worker.cjs');
 const { SaveTemps } = require('./save_temps.cjs');
+const { prepareDecryptedSave, inspectExternalWorkspace } = require('./external_save.cjs');
+const { validateReplacementKeystone, readRegionKeystone, prepareRegionWorkspace } = require('./region_prepare.cjs');
 const { readInlineFile, readWorkspacePage, applyWorkspacePages } = require('./editor_pages.cjs');
 const { planWorkspaceSaves, scanWorkspace, readSfoFile, readChivesFile } = require('./workspace_saves.cjs');
 const {
@@ -22,14 +24,17 @@ const MAX_EDITOR_BYTES = 8 * 1024 * 1024;
 const PROTECTED_FILES = new Set(['PS5IMAGE', 'PS5KEY', 'PS5PARAM', 'PS5PARAM_SIZE']);
 let activeJob = null;
 let jobsClosing = false;
+const externalWorkspaces = new Map();
 
 // Function Save Shutdown
 async function stopSaveJobs() {
   jobsClosing = true;
   const job = activeJob;
-  if (!job) return;
-  job.controller.abort();
-  await job.done;
+  if (job) {
+    job.controller.abort();
+    await job.done;
+  }
+  await Promise.all([...externalWorkspaces.values()].map(record => record.release()));
 }
 
 // Function Save Cancellation
@@ -101,16 +106,23 @@ function protectedFile(relative) {
   return PROTECTED_FILES.has(path.basename(normalized)) || normalized.split('/').includes('sce_sys');
 }
 
-// Function = Read Account
-async function accountIdFromSfo(root, candidates = null, cache = new Map()) {
+// Function = Read Workspace SFO
+async function firstWorkspaceSfo(root, candidates = null, cache = new Map()) {
   if (candidates === null) candidates = (await scanWorkspace(root, undefined, fsPromises)).sfoCandidates;
-  for (const candidate of candidates) {
-    try { return (await readSfoFile(candidate, cache)).accountId; }
+  const primary = path.join(path.resolve(root), 'sce_sys', 'param.sfo');
+  const ordered = candidates.includes(primary) ? [primary, ...candidates.filter(candidate => candidate !== primary)] : candidates;
+  for (const candidate of ordered) {
+    try { return await readSfoFile(candidate, cache); }
     catch (error) {
       if (error.code && !['ENOENT', 'ELOOP'].includes(error.code)) throw error;
     }
   }
-  return '';
+  return { accountId: '', titleId: '' };
+}
+
+// Function = Read Account
+async function accountIdFromSfo(root, candidates, cache) {
+  return (await firstWorkspaceSfo(root, candidates, cache)).accountId;
 }
 
 // Function = Check Metadata
@@ -143,16 +155,18 @@ async function workspaceInfo(root, ignoredPaths = new Set(), titleName) {
     const readOnly = isReadOnlyFile(relative);
     return { path: relative.split(path.sep).join('/'), size, protected: readOnly || protectedFile(relative), readOnly };
   }).sort((left, right) => left.path.localeCompare(right.path));
-  const { saves, titleId, batchError } = await workspaceMetadata(scan);
+  const sfo = await firstWorkspaceSfo(base, scan.sfoCandidates, scan.sfoInfo);
+  const metadata = await workspaceMetadata(scan);
+  const titleId = metadata.titleId || sfo.titleId;
   const gameName = id => (typeof titleName === 'function' && titleName(id)) || 'Unknown title';
   return {
     root: base,
     files,
-    accountId: await accountIdFromSfo(base, scan.sfoCandidates, scan.sfoInfo),
+    accountId: sfo.accountId,
     titleId,
     gameName: gameName(titleId),
-    saves: saves.map(save => ({ ...save, gameName: gameName(save.titleId) })),
-    batchError,
+    saves: metadata.saves.map(save => ({ ...save, gameName: gameName(save.titleId) })),
+    batchError: metadata.batchError,
     totalBytes: files.reduce((total, file) => total + file.size, 0),
   };
 }
@@ -453,15 +467,15 @@ async function batchOutputPath(output, workspace, createParent = false) {
   return path.join(parent, path.basename(destination));
 }
 
-// Function = Publish Batch
-async function publishSaveBundle(options, manifest) {
+// Function = Publish ZIP
+async function publishWorkspaceZip(options, command, source) {
   const { output, workspace, signal, python, resourceRoot, workDir } = options;
   const destination = await batchOutputPath(output, workspace, true);
   checkCanceled(signal);
   const staging = await fsPromises.mkdtemp(path.join(path.dirname(destination), '.garlic-batch-'));
   try {
     const staged = path.join(staging, 'result.zip');
-    await runZip(python, resourceRoot, workDir, 'bundle-results', manifest, staged, { signal });
+    await runZip(python, resourceRoot, workDir, command, source, staged, { signal });
     checkCanceled(signal);
     await fsPromises.rename(staged, destination);
   } finally {
@@ -519,21 +533,26 @@ async function runBatchSaveJob(options, saves, temporary, temps, emit) {
   emit('status', { message: `Collecting ${saves.length} encrypted saves…` });
   const manifest = path.join(temporary.directory, 'results.json');
   await fsPromises.writeFile(manifest, JSON.stringify({ results }));
-  await publishSaveBundle(options, manifest);
+  await publishWorkspaceZip(options, 'bundle-results', manifest);
   emit('status', { message: `${saves.length} encrypted saves are ready.` });
   return { operation: 'encrypt', jobIds, output: destination, saveCount: saves.length };
 }
 
 async function runSaveJob(options) {
   const {
-    sender, serverUrl, workerKey, operation, accountId = '', inputs = [], workspace,
+    sender, serverUrl, workerKey, operation, accountId = '', inputs = [], workspace: sourceWorkspace,
     output, python, resourceRoot, workDir, userDataRoot, platform = 'ps5',
     pollIntervalMs = 1000, timeoutMs = 60 * 60 * 1000,
     useRemoteOracle = true, oracleHost, ensureLocalWorker, temporaryStore, signal,
   } = options;
+  let workspace = sourceWorkspace;
   checkCanceled(signal);
   if (!['decrypt', 'encrypt', 'resign'].includes(operation)) throw new Error('unsupported save operation');
   const local = useRemoteOracle === false;
+  const replacementKeystone = validateReplacementKeystone(options.replacementKeystone);
+  if (replacementKeystone && (platform !== 'ps5' || !['encrypt', 'resign'].includes(operation))) {
+    throw new Error('A replacement keystone is available when encrypting or resigning a PS5 save.');
+  }
   // Function Target Title
   if (options.targetTitleId !== undefined && typeof options.targetTitleId !== 'string') {
     throw new Error('Enter the target PPSA as PPSA followed by five digits.');
@@ -541,10 +560,12 @@ async function runSaveJob(options) {
   const targetTitleId = (options.targetTitleId || '').trim().toUpperCase();
   if (targetTitleId) {
     if (!/^PPSA\d{5}$/.test(targetTitleId)) throw new Error('Enter the target PPSA as PPSA followed by five digits.');
-    if (!local) throw new Error('Changing the PPSA requires the local PS5 worker.');
     if (platform !== 'ps5' || !['encrypt', 'resign'].includes(operation)) {
       throw new Error('Changing the PPSA is available when encrypting or resigning a PS5 save.');
     }
+  }
+  if (!local && (targetTitleId || replacementKeystone) && (!targetTitleId || !replacementKeystone)) {
+    throw new Error('Choose a target PPSA and the destination region\'s PS5 keystone before using GarlicWorker ReRegion.');
   }
   const localHost = String(oracleHost || '').trim();
   if (local) {
@@ -572,6 +593,29 @@ async function runSaveJob(options) {
   let temporary;
   let keepWorkspace = false;
   try {
+    // Function = ReRegion Encrypted Save
+    if (operation === 'resign' && ((!local && targetTitleId) || replacementKeystone)) {
+      const phaseSender = sender ? {
+        isDestroyed: () => sender.isDestroyed(),
+        send(channel, event) {
+          if (channel === 'save-editor:event' && event.type === 'error') return;
+          sender.send(channel, event);
+        },
+      } : undefined;
+      const decrypted = await runSaveJob({
+        ...options, sender: phaseSender, temporaryStore: temps, operation: 'decrypt', output: undefined,
+        targetTitleId: undefined, replacementKeystone: undefined,
+      });
+      try {
+        const encrypted = await runSaveJob({
+          ...options, sender: phaseSender, temporaryStore: temps, operation: 'encrypt', inputs: [],
+          workspace: decrypted.workspace, targetTitleId,
+        });
+        return { ...encrypted, operation: 'resign' };
+      } finally {
+        await temps.release(decrypted.temporaryId).catch(error => emit('log', { message: `Temporary cleanup: ${error.message}` }));
+      }
+    }
     temporary = await temps.create();
     const uploadRoot = temporary.directory;
     const resultPath = operation === 'decrypt' ? path.join(uploadRoot, 'decrypted.zip') : path.resolve(output);
@@ -587,6 +631,11 @@ async function runSaveJob(options) {
         return await runBatchSaveJob({ ...options, targetTitleId }, saves, temporary, temps, emit);
       }
       if (!/^[0-9a-fA-F]{16}$/.test(accountId)) throw new Error('enter a 16-digit hexadecimal account ID');
+      if (replacementKeystone || (!local && targetTitleId)) {
+        workspace = await prepareRegionWorkspace(workspace, path.join(uploadRoot, 'region-workspace'), {
+          targetTitleId, replacementKeystone: options.replacementKeystone, signal, sourceScan: scan,
+        });
+      }
     }
     let jobId;
     if (local) {
@@ -684,18 +733,26 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
   const userDataRoot = app.getPath('userData');
   const temporaryStore = new SaveTemps(path.join(userDataRoot, 'save-editor'));
 
+  // Function = Release Job Files
+  async function releaseJobFiles(event, cleanup) {
+    try { await cleanup(); }
+    catch (error) {
+      const sender = event?.sender;
+      if (sender && !sender.isDestroyed?.()) sender.send('save-editor:event', { type: 'log', message: `Temporary cleanup: ${error.message}` });
+    }
+  }
+
   // Function Workspace Use
   async function useWorkspace(event, selected, action) {
     const release = temporaryStore.use(selected);
     try { return await action(); }
-    finally {
-      await release().catch(error => {
-        const sender = event?.sender;
-        if (sender && !sender.isDestroyed?.()) sender.send('save-editor:event', { type: 'log', message: `Temporary cleanup: ${error.message}` });
-      });
-    }
+    finally { await releaseJobFiles(event, release); }
   }
-  ipcMain.handle('save-editor:release-temporary', (_event, id) => temporaryStore.release(id));
+  ipcMain.handle('save-editor:release-temporary', (event, id) => {
+    const record = externalWorkspaces.get(id);
+    if (!record) return temporaryStore.release(id);
+    return record.sender === event.sender && record.release();
+  });
   ipcMain.handle('save-editor:choose-input', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
@@ -703,6 +760,12 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
     });
     return result.canceled ? [] : result.filePaths;
   });
+  // Function = Choose Region Keystone
+  ipcMain.handle('save-editor:choose-keystone', async () => {
+    const result = await dialog.showOpenDialog({ title: 'Choose the destination region\'s PS5 keystone', properties: ['openFile'] });
+    return result.canceled || !result.filePaths[0] ? null : readRegionKeystone(result.filePaths[0]);
+  });
+  ipcMain.handle('save-editor:read-keystone', (_event, filename) => readRegionKeystone(filename));
   ipcMain.handle('save-editor:choose-workspace', async () => {
     const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
     return result.canceled ? null : workspaceInfo(result.filePaths[0], undefined, titleName);
@@ -757,10 +820,16 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
     return result.filePath;
   }));
   ipcMain.handle('save-editor:download-archive', (event, { archivePath }) => useWorkspace(event, archivePath, async () => {
-    const result = await dialog.showSaveDialog({ defaultPath: path.basename(archivePath) });
+    const external = [...externalWorkspaces.values()].some(record => record.workspace === archivePath && record.sender === event.sender);
+    const defaultPath = path.basename(archivePath) + (external ? '-decrypted.zip' : '');
+    const result = await dialog.showSaveDialog({ defaultPath });
     if (result.canceled) return null;
     await checkExportDestination(result.filePath);
-    await fsPromises.copyFile(archivePath, result.filePath);
+    if (external) {
+      await publishWorkspaceZip({ output: result.filePath, workspace: archivePath, python, resourceRoot, workDir }, 'pack', archivePath);
+    } else {
+      await fsPromises.copyFile(archivePath, result.filePath);
+    }
     return result.filePath;
   }));
   ipcMain.handle('save-editor:show', (_event, selected) => shell.showItemInFolder(selected));
@@ -825,18 +894,90 @@ function registerSaveEditor({ ipcMain, app, dialog, shell, python, resourceRoot,
       if (replacement && !retained) await temporaryStore.release(replacement.id).catch(() => {});
     }
   }));
-  ipcMain.handle('save-editor:job', (event, options) => saveOperation(event, signal => runSaveJob({
-    ...options,
-    sender: event.sender,
-    python,
-    resourceRoot,
-    workDir,
-    userDataRoot,
-    ensureLocalWorker,
-    temporaryStore,
-    signal,
-    titleName,
-  })));
+  // Function = Worker Options
+  function jobOptions(event, options, signal) {
+    return { ...options, sender: event.sender, python, resourceRoot, workDir, userDataRoot,
+      ensureLocalWorker, temporaryStore, signal, titleName };
+  }
+
+  ipcMain.handle('save-editor:prepare-external-encrypt', (event, source) => saveOperation(event, async signal => {
+    const temp = await temporaryStore.create('external-');
+    const { sender } = event;
+    try {
+      const { workspace } = await prepareDecryptedSave(source, {
+        scratch: temp.directory, signal,
+        zip: (command, ...files) => runZip(python, resourceRoot, workDir, command, ...files, { signal }),
+      });
+      const info = await workspaceInfo(workspace, undefined, titleName);
+      checkCanceled(signal);
+      if (sender.isDestroyed?.()) throw cancellationError();
+      const release = () => {
+        externalWorkspaces.delete(temp.id);
+        sender.removeListener?.('destroyed', closed);
+        return temporaryStore.release(temp.id);
+      };
+      const closed = () => { release().catch(error => console.warn('Could not remove external save:', error.message)); };
+      externalWorkspaces.set(temp.id, { workspace, sender, release });
+      sender.once?.('destroyed', closed);
+      return { temporaryId: temp.id, workspace, info };
+    } catch (error) {
+      await releaseJobFiles(event, () => temporaryStore.release(temp.id));
+      throw error;
+    }
+  }));
+
+  // Function = Encrypt Into Local Saves
+  ipcMain.handle('save-editor:encrypt-external', (event, options) => saveOperation(event, async signal => {
+    const record = externalWorkspaces.get(options.temporaryId);
+    if (!record || record.sender !== event.sender) throw new Error('Open a decrypted save with Encrypt Your Save first.');
+    if (!options.localRoot || (await pcStore?.status())?.root !== options.localRoot) {
+      throw new Error('Choose the Local PC saves folder before encrypting.');
+    }
+    return useWorkspace(event, record.workspace, async () => {
+      const { workspace, saves } = await inspectExternalWorkspace(record.workspace, signal);
+      const useCurrent = options.useCurrentAccount === true;
+      const first = saves[0], batch = saves.length > 1;
+      const accountId = useCurrent ? first.accountId : options.accountId;
+      const targetTitleId = (options.targetTitleId || '').trim().toUpperCase();
+      const outputs = saves.map(save => ({
+        titleId: targetTitleId || save.titleId,
+        accountId: useCurrent ? save.accountId : accountId,
+        filename: save.encryptedName,
+      }));
+      const folderChoice = await pcStore.checkImportFolder(options.localRoot, outputs);
+      checkCanceled(signal);
+      if (folderChoice) return folderChoice;
+
+      const temp = await temporaryStore.create('external-result-');
+      try {
+        const output = path.join(temp.directory, 'result.zip');
+        await runSaveJob(jobOptions(event, {
+          serverUrl: options.serverUrl, workerKey: options.workerKey, useRemoteOracle: options.useRemoteOracle,
+          oracleHost: options.oracleHost, operation: 'encrypt', platform: 'ps5', workspace,
+          output, accountId, useCurrentAccount: useCurrent, targetTitleId,
+          replacementKeystone: options.replacementKeystone,
+          batchSaveName: batch ? undefined : first.encryptedName,
+        }, signal));
+        const images = path.join(temp.directory, 'images');
+        await runZip(python, resourceRoot, workDir, 'extract', output, images, { signal });
+        let single;
+        if (!batch) {
+          const entries = await fsPromises.readdir(images, { withFileTypes: true });
+          if (entries.length !== 1 || !entries[0].isFile()) throw new Error('Expected one encrypted save image in the worker result.');
+          single = path.join(images, entries[0].name);
+        }
+        const files = outputs.map(file => ({ ...file, source: single || path.join(images, file.titleId, file.filename) }));
+        checkCanceled(signal);
+        const paths = await pcStore.importEncrypted(options.localRoot, files, signal);
+        return { saveCount: paths.length, paths };
+      } finally {
+        await releaseJobFiles(event, () => temporaryStore.release(temp.id));
+      }
+    });
+  }));
+
+  ipcMain.handle('save-editor:job', (event, options) => saveOperation(event, signal =>
+    runSaveJob(jobOptions(event, options, signal))));
 }
 
 module.exports = {
