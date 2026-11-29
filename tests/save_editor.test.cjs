@@ -81,7 +81,7 @@ test('workspace info finds and protects per-save chives metadata', async () => {
 test('multipart upload streams save fields and file bytes', async () => {
   const parent = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'garlic-editor-upload-'));
   const input = path.join(parent, 'sdimg_DATA');
-  const payload = Buffer.alloc(1024 * 1024, 0x5a);
+  const payload = Buffer.alloc(11 * 1024 * 1024, 0x5a);
   await fsPromises.writeFile(input, payload);
   let body = Buffer.alloc(0);
   let workerKey = '';
@@ -187,6 +187,7 @@ test('large saves upload in chunks before creating the job', async () => {
       inputs: [input],
       platform: 'ps5',
       uploadChunkSize: 128,
+      uploadBodyLimit: 128,
     });
     assert.equal(result.job_id, 'large-upload');
     assert.deepEqual(init, { filename: 'large-save', total_size: 300, chunk_size: 128 });

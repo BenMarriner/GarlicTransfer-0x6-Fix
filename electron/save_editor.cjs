@@ -391,9 +391,10 @@ async function uploadLargeFile({ serverUrl, workerKey, selected, chunkSize, sign
 
 async function createRemoteJob(options) {
   const chunkSize = options.uploadChunkSize || UPLOAD_CHUNK_SIZE;
+  const bodyLimit = options.uploadBodyLimit || MULTIPART_BODY_LIMIT;
   const sizes = options.inputs.map(selected => fs.statSync(selected).size);
   const totalBytes = sizes.reduce((total, size) => total + size, 0);
-  if (!sizes.some(size => size > chunkSize) && totalBytes <= MULTIPART_BODY_LIMIT) {
+  if (totalBytes <= bodyLimit) {
     return postMultipart(options);
   }
   const uploadIds = [];
