@@ -175,14 +175,15 @@ async function readSfoFile(filename, cache = new Map()) {
 }
 
 // Function = Plan Saves
-async function planWorkspaceSaves(root, scan = null) {
+async function planWorkspaceSaves(root, scan = null, includeSingle = false) {
   const workspace = path.resolve(root);
   scan ||= await scanWorkspace(root);
   if (scan.root !== workspace) throw new Error('the workspace scan belongs to another folder');
   if (scan.error) throw scan.error;
   const files = scan.files.map(file => file.filename);
   const candidates = [...scan.candidates].sort((left, right) => left.root < right.root ? -1 : left.root > right.root ? 1 : 0);
-  if (candidates.length < 2 || candidates.some(candidate => candidate.root === workspace)) return [];
+  if (!candidates.length && includeSingle) throw new Error('The decrypted save needs sce_sys/param.sfo, sce_sys/keystone and chives.json.');
+  if (!includeSingle && (candidates.length < 2 || candidates.some(candidate => candidate.root === workspace))) return [];
   for (let index = 0; index < candidates.length; index++) {
     for (const other of candidates.slice(index + 1)) {
       if (contains(candidates[index].root, other.root) || contains(other.root, candidates[index].root)) {
@@ -198,31 +199,36 @@ async function planWorkspaceSaves(root, scan = null) {
     if (!candidates.some(candidate => contains(candidate.root, filename))) {
       throw new Error(`move this file into its save folder before batch encryption: ${path.relative(workspace, filename)}`);
     }
-    if (path.basename(filename).toLowerCase() === 'param.sfo' && !candidates.some(candidate => candidate.sfo === filename)) {
+    if (candidates.length > 1 && path.basename(filename).toLowerCase() === 'param.sfo' &&
+        !candidates.some(candidate => candidate.sfo === filename)) {
       throw new Error(`batch save folder contains multiple param.sfo files: ${filename}`);
     }
   }
   const planned = [], outputs = new Set();
   for (const candidate of candidates) {
-    const label = path.relative(workspace, candidate.root).split(path.sep).join('/');
+    const label = path.relative(workspace, candidate.root).split(path.sep).join('/') || path.basename(workspace);
     try {
       if (path.basename(path.dirname(candidate.sfo)) !== 'sce_sys' || path.basename(candidate.sfo) !== 'param.sfo') {
         throw new Error('use sce_sys/param.sfo with its original filename');
       }
       const metadata = await readChivesFile(scan, path.join(candidate.root, 'chives.json'));
-      if (!hasPs5Geometry(metadata)) throw new Error('invalid PS5 chives.json geometry');
+      if ((includeSingle || candidates.length > 1) && !hasPs5Geometry(metadata)) throw new Error('invalid PS5 chives.json geometry');
+      if (metadata.platform && metadata.platform !== 'PS5') throw new Error('expected PS5 save metadata');
       const sfo = await readSfoFile(candidate.sfo, scan.sfoInfo);
       const titleId = metadata.title_id || sfo.titleId;
       const encryptedName = metadata.encrypted_name || path.basename(candidate.root);
       if (typeof titleId !== 'string' || !/^PPSA\d{5}$/.test(titleId)) throw new Error('missing or invalid PPSA title ID');
       if (!sfo.titleId || titleId !== sfo.titleId) throw new Error('chives.json title ID does not match param.sfo');
-      if (!validLeaf(encryptedName)) throw new Error('invalid encrypted save filename');
+      if (!validLeaf(encryptedName) || /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]) *(?:\.|$)/i.test(encryptedName)) {
+        throw new Error('invalid encrypted save filename');
+      }
       const output = `${titleId}/${encryptedName}`.toLowerCase();
       if (outputs.has(output)) throw new Error('duplicate encrypted save filename');
       outputs.add(output);
       planned.push({ root: candidate.root, label, titleId, accountId: sfo.accountId, encryptedName });
     } catch (error) {
-      throw new Error(`cannot prepare batch save ${label}: ${error.message}`, { cause: error });
+      const kind = candidates.length > 1 ? 'batch save' : 'save';
+      throw new Error(`cannot prepare ${kind} ${label}: ${error.message}`, { cause: error });
     }
   }
   return planned;

@@ -4,6 +4,7 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
 const TITLE = /^PPSA[0-9]{5}$/i;
+const ACCOUNT = /^[0-9a-f]{16}$/i;
 const EXTENSIONS = new Set(['', '.bin', '.img', '.save', '.dat']);
 const STAGING_MARKER = 'GarlicTransfer Local PC upload 1';
 
@@ -22,15 +23,22 @@ function inside(root, selected) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
+// Function = Folder Choice
+function folderChoiceError(reason, message, details = {}) {
+  return Object.assign(new Error(message), { folderChoice: { needsLocalFolder: true, reason, ...details } });
+}
+
 // Function Local File Copy
-async function copySynced(source, destination, exclusive = false) {
+async function copySynced(source, destination, exclusive = false, trackIdentity = false) {
   await fsp.copyFile(source, destination, exclusive ? fs.constants.COPYFILE_EXCL : 0);
   let handle;
   try {
     handle = await fsp.open(destination, 'r+');
     await handle.sync();
+    const identity = trackIdentity ? await handle.stat({ bigint: true }) : undefined;
     await handle.close();
     handle = null;
+    return identity;
   } catch (error) {
     if (handle) await handle.close().catch(() => {});
     if (exclusive) await fsp.rm(destination, { force: true }).catch(() => {});
@@ -147,7 +155,7 @@ class LocalPcStore {
     await this.ready;
     const root = selectedRoot === undefined ? this.state.root : selectedRoot;
     if (!root || (await fsp.realpath(root)) !== root || !(await fsp.lstat(root)).isDirectory()) {
-      throw new Error('The Local PC folder is unavailable. Choose it again.');
+      throw folderChoiceError('unavailable', 'The Local PC folder is unavailable. Choose it again.');
     }
     let base = root;
     let children = [];
@@ -328,6 +336,152 @@ class LocalPcStore {
         }
       } catch (error) { for (const file of created) await fsp.rm(file, { force: true }); throw error; }
       return { destination: targets[0], files: targets };
+    });
+  }
+
+  // Function = Import Layout
+  async importLayout(expectedRoot, files) {
+    if (!expectedRoot || this.state.root !== expectedRoot) throw new Error('The Local PC folder changed. Choose the destination again.');
+    if (!Array.isArray(files) || !files.length) throw new Error('There are no encrypted saves to import.');
+    let layout;
+    try { layout = await this.layout(expectedRoot); }
+    catch (error) {
+      if (!['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) throw error;
+      throw folderChoiceError('unavailable', 'The Local PC folder is unavailable. Choose it again.');
+    }
+    const { root, base, children, single, userRoot } = layout;
+    const selectedOwner = path.basename(single ? path.dirname(base) : base);
+    const fixedOwner = ACCOUNT.test(selectedOwner) && (single || base === root);
+    const mixed = new Set(files.map(file => String(file.accountId).toLowerCase())).size > 1;
+    if (mixed && (single || userRoot || fixedOwner)) {
+      throw folderChoiceError('multiple-accounts', 'Choose the parent Local PC saves folder to import multiple accounts.');
+    }
+    for (const { titleId, accountId, filename } of files) {
+      if (typeof accountId !== 'string' || !ACCOUNT.test(accountId) || typeof titleId !== 'string' || !TITLE.test(titleId) || !saveName(filename)
+          || /[<>"|?*]|[. ]$/.test(filename) || /^(?:aux|con|prn|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(filename)) {
+        throw new Error('Invalid encrypted save name, title or account ID.');
+      }
+      if (fixedOwner && selectedOwner.toLowerCase() !== accountId.toLowerCase()) {
+        throw folderChoiceError('account', 'Choose the Local PC folder for the target account or its parent Saves folder.', { targetAccountId: accountId });
+      }
+      if (single && path.basename(base).toUpperCase() !== titleId.toUpperCase()) {
+        throw folderChoiceError('game', 'Choose the Local PC saves folder for the target game or a parent folder.', { targetTitleId: titleId });
+      }
+    }
+    const flat = children.some(entry => entry.isDirectory() && TITLE.test(entry.name))
+      && !children.some(entry => ACCOUNT.test(entry.name));
+    return { root, base, children, single, groupByAccount: !userRoot && !fixedOwner && (!flat || mixed) };
+  }
+
+  // Function = Plan Import
+  async planImport(expectedRoot, files) {
+    const { root, base, children, single, groupByAccount } = await this.importLayout(expectedRoot, files);
+    const listings = new Map([[base, single ? await this.children(base) : children]]);
+    const missing = new Set(), destinations = new Map(), plans = [];
+    const directory = async (parent, name) => {
+      const entries = listings.get(parent);
+      const matches = entries.filter(entry => entry.name.toLowerCase() === name.toLowerCase());
+      if (matches.length > 1) throw new Error(`Case-conflicting Local PC folder: ${name}`);
+      const folder = path.join(parent, matches[0]?.name ?? name);
+      if (!listings.has(folder)) {
+        if (matches.length) {
+          await this.checked(root, folder, true);
+          listings.set(folder, await this.children(folder));
+        } else {
+          missing.add(folder);
+          listings.set(folder, []);
+        }
+      }
+      return folder;
+    };
+    for (const file of files) {
+      let folder = base;
+      if (!single) {
+        if (groupByAccount) folder = await directory(base, file.accountId.toLowerCase());
+        folder = await directory(folder, file.titleId.toUpperCase());
+      }
+      if (!destinations.has(folder)) {
+        destinations.set(folder, new Set(listings.get(folder).map(entry => entry.name.toLowerCase())));
+      }
+      const names = destinations.get(folder), name = file.filename.toLowerCase();
+      const target = path.join(folder, file.filename);
+      if (names.has(name) || names.has(`${name}.bin`) || (name.endsWith('.bin') && names.has(name.slice(0, -4)))) {
+        throw new Error(`An encrypted save with this name already exists: ${target}`);
+      }
+      names.add(name);
+      plans.push({ source: file.source, folder, target });
+    }
+    return { root, missing, plans };
+  }
+
+  // Function = Check Import Folder
+  checkImportFolder(expectedRoot, files) {
+    return this.serial(async () => {
+      try { await this.planImport(expectedRoot, files); }
+      catch (error) {
+        if (error.folderChoice) return error.folderChoice;
+        throw error;
+      }
+      return null;
+    });
+  }
+
+  // Function Import Encrypted Saves
+  async importEncrypted(expectedRoot, files, signal) {
+    return this.serial(async () => {
+      signal?.throwIfAborted();
+      const { root, missing, plans } = await this.planImport(expectedRoot, files);
+      const temporary = await fsp.mkdtemp(path.join(root, '.garlic-import-'));
+      const created = [], committed = [];
+      try {
+        for (const folder of missing) {
+          signal?.throwIfAborted();
+          await this.checked(root, path.dirname(folder), true);
+          try {
+            await fsp.mkdir(folder, { mode: 0o700 });
+            created.push(folder);
+          } catch (error) { if (error.code !== 'EEXIST') throw error; }
+          await this.checked(root, folder, true);
+        }
+        for (const [index, plan] of plans.entries()) {
+          signal?.throwIfAborted();
+          const stat = await fsp.lstat(plan.source);
+          if (!stat.isFile() || !stat.size) throw new Error('The encrypted save is missing or empty.');
+          plan.staged = path.join(temporary, String(index));
+          await copySynced(plan.source, plan.staged, true);
+        }
+        for (const { folder, target, staged } of plans) {
+          signal?.throwIfAborted();
+          await this.checked(root, folder, true);
+          let identity = await fsp.stat(staged, { bigint: true });
+          try { await fsp.link(staged, target); }
+          catch (error) {
+            // FAT volumes and mounted folders may require an exclusive copy.
+            if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EXDEV', 'ENOSYS'].includes(error.code)) throw error;
+            identity = await copySynced(staged, target, true, true);
+          }
+          committed.push({ target, identity });
+        }
+        signal?.throwIfAborted();
+        return plans.map(plan => plan.target);
+      } catch (error) {
+        for (const { target, identity } of committed.reverse()) {
+          await this.checked(root, path.dirname(target), true);
+          const current = await fsp.lstat(target, { bigint: true }).catch(failure => {
+            if (failure.code !== 'ENOENT') throw failure;
+          });
+          if (current && current.dev === identity.dev && current.ino === identity.ino) await fsp.unlink(target);
+        }
+        for (const folder of created.reverse()) {
+          await this.checked(root, path.dirname(folder), true);
+          await fsp.rmdir(folder).catch(failure => {
+            if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(failure.code)) throw failure;
+          });
+        }
+        throw error;
+      } finally {
+        await fsp.rm(temporary, { recursive: true, force: true });
+      }
     });
   }
 

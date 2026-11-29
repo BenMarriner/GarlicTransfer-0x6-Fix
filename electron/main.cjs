@@ -679,14 +679,21 @@ ipcMain.handle('dialog:export-zip', async (_event, { output, entryId, suggestedN
   return runExportZip(['export', '--library', output, '--entry-id', String(entryId), '--out', result.filePath]);
 });
 
-ipcMain.handle('dialog:external-zip', async (_event, { output }) => {
+// Function = Choose ZIP
+async function chooseSaveZip() {
   const result = await dialog.showOpenDialog(window, {
     properties: ['openFile'],
     filters: [{ name: i18n.t('ZIP archive'), extensions: ['zip'] }],
   });
-  if (result.canceled || !result.filePaths[0]) return null;
+  return result.canceled ? null : result.filePaths[0] || null;
+}
+
+ipcMain.handle('save-editor:choose-zip', chooseSaveZip);
+ipcMain.handle('dialog:external-zip', async (_event, { output }) => {
+  const archive = await chooseSaveZip();
+  if (!archive) return null;
   const workspace = otherDataPath(output, `external-zip-${Date.now()}`);
-  const { title_id: titleId } = await runExportZip(['extract', '--archive', result.filePaths[0], '--out', workspace]);
+  const { title_id: titleId } = await runExportZip(['extract', '--archive', archive, '--out', workspace]);
   return { folder: workspace, titleId };
 });
 
@@ -742,12 +749,21 @@ function pcInventoryNames(result) {
 
 ipcMain.handle('local-pc:state', () => pcStore.status());
 ipcMain.handle('local-pc:inventory', async () => pcInventoryNames(await pcStore.inventory()));
-ipcMain.handle('local-pc:choose-folder', async () => {
+ipcMain.handle('local-pc:choose-folder', async (_event, issue) => {
   if (active) throw new Error('stop the active transfer before choosing PC saves');
-  const result = await dialog.showOpenDialog(window, {
-    title: i18n.t('Choose PC saves folder'),
-    properties: ['openDirectory'],
-  });
+  const options = { title: i18n.t('Choose PC saves folder'), properties: ['openDirectory'] };
+  if (issue?.needsLocalFolder) {
+    const { root } = await pcStore.status();
+    if (root) options.defaultPath = path.dirname(root);
+    if (issue.reason === 'game' && /^PPSA[0-9]{5}$/i.test(issue.targetTitleId)) {
+      options.title = i18n.t`Choose a parent Saves folder for ${issue.targetTitleId}`;
+    } else if (issue.reason === 'account' || issue.reason === 'multiple-accounts') {
+      options.title = i18n.t('Choose the Saves folder that contains the target accounts');
+    } else {
+      options.title = i18n.t('Choose an available Local PC saves folder');
+    }
+  }
+  const result = await dialog.showOpenDialog(window, options);
   if (result.canceled) return null;
   if (active) throw new Error('stop the active transfer before choosing PC saves');
   return pcInventoryNames(await pcStore.setRoot(result.filePaths[0]));
