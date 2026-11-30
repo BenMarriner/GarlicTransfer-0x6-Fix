@@ -20,6 +20,7 @@ DISCOVERY = (
     b"HTTP/1.1 200 Ok\nhost-id:001122334455\nhost-name:private-console-name\n"
     b"system-version:14000039\n"
 )
+DUAL_STACK_DISCOVERY = DISCOVERY + b"host-address:fe800000000000000000000000001234\n"
 
 
 class DiagnosticProbeTests(unittest.TestCase):
@@ -90,6 +91,81 @@ class DiagnosticProbeTests(unittest.TestCase):
         request = next(e for e in events if e["event"] == "power-request")
         self.assertEqual(request["hardware_source"], "default-guess")
         self.assertEqual(request["transport_family"], "ipv4")
+
+    def test_ipv4_ipv6_comparison_changes_command_address_only(self):
+        for result in (6, 33):
+            with self.subTest(result=result):
+                runs = []
+                for prefer_ipv6, expected_host, family in (
+                    (False, "192.0.2.123", "ipv4"),
+                    (True, "fe80::1234%12", "ipv6"),
+                ):
+                    # A numeric scope must not depend on interface-name lookup
+                    # or the host running this offline test.
+                    with patch("socket.if_nametoindex") as name_lookup:
+                        run = self.run_probe(
+                            self.options(interface="12", preferIpv6=prefer_ipv6, hardware=3),
+                            result=result, discovery=DUAL_STACK_DISCOVERY,
+                        )
+                    status, events, raw, channel, factory, launch = run
+                    self.assertEqual(status, 0 if result == 33 else 1)
+                    name_lookup.assert_not_called()
+                    launch.assert_called_once_with(
+                        "192.0.2.123", diagnostics=dt_diagnose.emit_diagnostic,
+                    )
+                    factory.assert_called_once_with(
+                        expected_host, 1004, "127.0.0.1", 9022,
+                        version=0x140, diagnostics=dt_diagnose.emit_diagnostic,
+                    )
+                    # No explicit local_psk argument: both families retain the
+                    # normal PPR oracle path rather than changing the KDF too.
+                    self.assertNotIn("local_psk", factory.call_args.kwargs)
+                    self.assertEqual(len(factory.call_args.args), 4)
+                    channel.request.assert_called_once()
+                    self.assertEqual(channel.request.call_args.args[0], 0x91)
+                    channel.response.assert_called_once_with(0x91, 1, max_body_size=4096)
+                    channel.close.assert_called_once_with()
+                    request = next(e for e in events if e["event"] == "power-request")
+                    self.assertEqual(request["transport_family"], family)
+                    self.assertEqual(request["hardware_source"], "explicit")
+                    self.assertNotIn("fe80::1234", raw)
+                    self.assertNotIn("192.0.2.123", raw)
+                    runs.append(run)
+
+                # Same discovery bytes, account and hardware must produce the
+                # exact same 88-byte request across the two command addresses.
+                ipv4_request = runs[0][3].request.call_args.args
+                ipv6_request = runs[1][3].request.call_args.args
+                self.assertEqual(ipv4_request, ipv6_request)
+                self.assertEqual(len(ipv4_request[1]), 88)
+                summaries = [
+                    {k: v for k, v in next(e for e in run[1] if e["event"] == "power-request").items()
+                     if k != "transport_family"}
+                    for run in runs
+                ]
+                self.assertEqual(summaries[0], summaries[1])
+
+    def test_ipv6_preference_without_usable_scope_reports_ipv4_fallback(self):
+        for scope in ("", "0", "missing-interface"):
+            with self.subTest(scope=scope), \
+                 patch("socket.if_nametoindex", side_effect=OSError("private-interface")):
+                status, events, raw, channel, factory, launch = self.run_probe(
+                    self.options(interface=scope, preferIpv6=True), discovery=DUAL_STACK_DISCOVERY,
+                )
+                self.assertEqual(status, 1)
+                self.assertEqual(factory.call_args.args[:2], ("192.0.2.123", 1004))
+                factory.assert_called_once()
+                launch.assert_called_once_with(
+                    "192.0.2.123", diagnostics=dt_diagnose.emit_diagnostic,
+                )
+                request = next(e for e in events if e["event"] == "power-request")
+                self.assertEqual(request["transport_family"], "ipv4")
+                channel.request.assert_called_once()
+                self.assertEqual(channel.request.call_args.args[0], 0x91)
+                channel.response.assert_called_once_with(0x91, 1, max_body_size=4096)
+                channel.close.assert_called_once_with()
+                self.assertNotIn("private-interface", raw)
+                self.assertNotIn("fe80::1234", raw)
 
     def test_response_errors_are_sanitized_and_cleanup_is_guaranteed(self):
         for error in (EOFError("private-account-identifier"),
