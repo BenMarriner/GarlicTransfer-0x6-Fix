@@ -252,6 +252,20 @@ input:focus, select:focus {
 .upload-confirm { width: 100%; padding: 11px; }
 .settings-footer { display: flex; align-items: center; gap: 16px; }
 .settings-hint { margin: 0; color: var(--text-3); font-size: 12px; }
+.device-auth-fallback {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-input);
+}
+.device-auth-fallback[hidden] { display: none; }
+.device-auth-fallback p { margin: 0 0 9px; color: var(--text-2); font-size: 12px; line-height: 1.5; }
+.device-auth-copy-row { display: flex; gap: 8px; }
+.device-auth-copy-row input { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11px; }
+.device-auth-copy-row button { flex: 0 0 auto; white-space: nowrap; }
+.device-auth-fallback .device-auth-code { margin: 10px 0 0; }
+.device-auth-code code { color: var(--text); font-size: 15px; font-weight: 600; letter-spacing: .08em; }
 
 /* Function Account List */
 .account-list-content { margin-top: 14px; }
@@ -448,10 +462,52 @@ tr:hover td { background: rgba(255,255,255,.02); }
 .other-category .table-wrap { margin-top: 8px; }
 
 /* ── Log dock ── */
+body[data-layout="classic"] #libraryPage .wizard-steps { display: none; }
+
+.classic-library-tree.cmp-tree {
+  display: block;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-height: 260px;
+  max-height: 56vh;
+  overflow: auto;
+  --skin-text: var(--text);
+  --skin-muted: var(--text-2);
+  --skin-link: var(--primary-hover);
+  --skin-hover: var(--bg-sidebar);
+  --skin-edge: var(--border);
+  --skin-selected: var(--bg-status);
+  --skin-selected-text: var(--text);
+}
+.classic-library-tree .cmp-file-open {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary-hover);
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+body[data-layout="cmp"] .classic-library-tree { display: none; }
+
 .log-dock {
   background: var(--bg-sidebar);
   border-top: 1px solid var(--border);
   flex-shrink: 0;
+  position: relative;
+}
+.log-copy {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  z-index: 1;
+  width: auto;
+  padding: 4px 10px;
+  font-size: 10px;
 }
 .log-toggle {
   width: 100%;

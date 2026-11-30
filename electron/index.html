@@ -281,6 +281,7 @@
                 <input id="mySavesSearch" type="search" placeholder="Title, title ID, filename, user, or entry ID" spellcheck="false">
               </label>
               <div id="cmpLibraryTree" class="cmp-only"></div>
+              <div id="classicLibraryTree" class="cmp-tree classic-library-tree"></div>
               <div class="library-heading">
                 <button id="mySavesBackBtn" class="secondary" type="button" hidden>← All titles</button>
                 <span id="mySavesLibraryLabel">All titles</span>
@@ -298,15 +299,11 @@
                 </table>
               </div>
             </section>
-          </div>
-
-          <!-- Step 1: Select save + actions -->
-          <div class="wizard-panel" data-wizard="1">
-            <div class="page-header">
-              <h2 id="selectedSaveName">Save</h2>
-              <p id="selectedSaveDetails" class="page-desc hint"></p>
-            </div>
-            <section id="selectedSavePanel" class="card">
+            <section id="selectedSavePanel" class="card" hidden>
+              <div class="page-header">
+                <h2 id="selectedSaveName">Save</h2>
+                <p id="selectedSaveDetails" class="page-desc hint"></p>
+              </div>
               <div class="save-actions">
                 <button id="mySaveDecryptBtn" class="btn-primary" type="button">Decrypt &amp; edit <small>Make changes to this save</small></button>
                 <button id="uploadSaveBtn" class="secondary" type="button">Upload to PS5</button>
@@ -314,10 +311,10 @@
                   <button id="saveMoreBtn" class="secondary" type="button" aria-haspopup="true" aria-expanded="false">More ▾</button>
                   <div id="saveMoreOptions" class="dropdown-content" hidden>
                     <button id="decryptExportBtn" type="button">Decrypt and export</button>
-                    <button id="mySaveExportBtn" type="button">Export original</button>
-                    <button id="mySaveImportBtn" type="button">Replace with another save…</button>
+                    <button id="mySaveExportBtn" type="button">Export</button>
+                    <button id="mySaveImportBtn" type="button">Replace</button>
                     <button id="mySaveResignBtn" type="button">Resign</button>
-                      <button id="resignReRegionBtn" type="button">ReRegion…</button>
+                    <button id="resignReRegionBtn" type="button">ReRegion…</button>
                   </div>
                 </div>
               </div>
@@ -329,7 +326,6 @@
                 <button id="confirmResignBtn" class="secondary" type="button">Resign &amp; export</button>
               </div>
             </section>
-            <button class="wizard-back" data-go="0" type="button">← Back to browse</button>
           </div>
 
           <!-- Step 2: Editor workspace -->
@@ -381,7 +377,7 @@
 
               </div>
             </section>
-            <button class="wizard-back" data-go="1" type="button">← Back to save</button>
+            <button class="wizard-back" data-go="0" type="button">← Back to save</button>
           </div>
         </div>
 
@@ -508,6 +504,7 @@
         <svg class="log-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 9 18 15"/></svg>
         Activity Log
       </button>
+      <button id="logCopyBtn" class="log-copy" type="button">Copy</button>
       <pre id="log" aria-live="polite"></pre>
     </div>
   </div>
@@ -594,7 +591,7 @@
   </dialog>
   <dialog id="powerModal" class="modal">
     <h2>Console action required</h2>
-    <p>Press power button until it beeps and release</p>
+    <p>Navigate to the home screen then press the power until it beeps then release</p>
     <span class="modal-hint">Waiting for metadata download…</span>
   </dialog>
   <dialog id="pairingModal" class="modal">

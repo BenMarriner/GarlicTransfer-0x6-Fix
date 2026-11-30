@@ -694,7 +694,7 @@ function renderLocalEntries(entries) {
       const importButton = document.createElement('button');
       importButton.type = 'button';
       importButton.className = 'local-action';
-      importButton.textContent = uiText('Import');
+      importButton.textContent = uiText('Replace');
       importButton.addEventListener('click', () => chooseImportReplacement(entry, file));
       actions.append(exportButton, importButton);
       row.append(title, owner, name, size, actions);
@@ -1149,6 +1149,24 @@ if (new URLSearchParams(location.search).get('page') === 'settings') showPage('s
 
 byId('logToggle').addEventListener('click', () => {
   byId('logDock').classList.toggle('expanded');
+});
+byId('logCopyBtn').addEventListener('click', async () => {
+  const button = byId('logCopyBtn');
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(controls.log.textContent);
+    copied = true;
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(controls.log);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    copied = document.execCommand('copy');
+    selection.removeAllRanges();
+  }
+  button.textContent = copied ? uiText('Copied!') : uiText('Copy failed');
+  setTimeout(() => { button.textContent = uiText('Copy'); }, 1500);
 });
 
 controls.discoverBtn.addEventListener('click', async () => {

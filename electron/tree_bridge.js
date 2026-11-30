@@ -52,7 +52,7 @@
   // Function Local Tree Controls
   function library({ layout, onOpen, onAction, isBusy }) {
     let previousSaves, entries = [], filesByEntry = new Map(), savesByFile = new Map();
-    const actions = [['Select save', null], ['Decrypt & edit', 'mySaveDecryptBtn'], ['Upload to PS5', 'uploadSaveBtn'], ['Export original', 'mySaveExportBtn'], ['Import replacement', 'mySaveImportBtn'], ['Resign', 'mySaveResignBtn']];
+    const actions = [['Select save', null], ['Decrypt & edit', 'mySaveDecryptBtn'], ['Upload to PS5', 'uploadSaveBtn'], ['Export', 'mySaveExportBtn'], ['Replace', 'mySaveImportBtn'], ['Resign', 'mySaveResignBtn']];
 
     // Function Local Tree Index
     function index(saves) {
@@ -91,7 +91,7 @@
         onOpen: (entry, file) => {
           const save = savesByFile.get(fileKey(entry, file)); if (save && !isBusy()) return openSave(save);
         },
-        fileActions: (entry, file) => actions.map(([label, action]) => ({ label: uiText(label), disabled: isBusy(), run: () => {
+        fileActions: (entry, file) => actions.map(([label, action]) => ({ id: action, label: uiText(label), disabled: isBusy(), run: () => {
           const save = savesByFile.get(fileKey(entry, file));
           if (!save || isBusy()) return;
           return openSave(save, action);

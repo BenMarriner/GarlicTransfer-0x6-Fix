@@ -250,6 +250,9 @@
                 selectedRows.push({ line, selected: () => current.selectedFile?.(getEntry(), getFile()) });
                 line.append(label, node('span', 'cmp-tree-meta', sizeText(file.size)));
                 if (items.length > 1 && current.inlineActionCount > 1 && file === files[0]) appendInlineActions(line, getActions, key);
+                for (const action of fileActions().filter((item) => item.id === 'mySaveExportBtn' || item.id === 'mySaveImportBtn')) {
+                  line.appendChild(actionButton(() => action, `${key}:${identity}:${action.id}`));
+                }
                 context(label, fileActions); context(line, fileActions); game.details.appendChild(line);
               }
             }

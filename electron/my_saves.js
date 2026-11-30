@@ -513,6 +513,12 @@ const libraryTree = window.SaveTreeBridge.library({
   layout: cmpLayout, onOpen: (save) => selectMySave(save),
   onAction: (action) => myControls[action].click(), isBusy: () => accountClosing || mySaveOperation,
 });
+const classicTreeLayout = window.CmpSkin.createTree(document.getElementById('classicLibraryTree'));
+const classicLibraryTree = window.SaveTreeBridge.library({
+  layout: { setLibrary: (value) => classicTreeLayout.render(value) },
+  onOpen: (save) => selectMySave(save),
+  onAction: (action) => myControls[action].click(), isBusy: () => accountClosing || mySaveOperation,
+});
 
 // Function = Search Saves
 function searchedMySaves() {
@@ -644,78 +650,19 @@ function emptySearchRow(tbody, colSpan, message) {
 
 // Function = Classic Save List
 function renderClassicMySaves() {
-  const allGroups = myTitleGroups();
+  myControls.myTitleList.hidden = true;
+  myControls.myTitleSaveList.hidden = true;
+  myControls.mySavesBackBtn.hidden = true;
+  myControls.mySavesLibraryLabel.textContent = uiText('Local saves');
   const query = myControls.mySavesSearch.value.trim();
-  const groups = query ? myTitleGroups(searchedMySaves()) : allGroups;
-  const selectedGroup = selectedTitle ? allGroups.get(selectedTitle) : null;
-  if (selectedTitle && !selectedGroup) selectedTitle = null;
-  myControls.myTitleList.hidden = Boolean(selectedTitle);
-  myControls.myTitleSaveList.hidden = !selectedTitle;
-  myControls.mySavesBackBtn.hidden = !selectedTitle;
-  myControls.mySavesLibraryLabel.textContent = selectedGroup ? selectedGroup.name : uiText('All titles');
-  myControls.myTitleEntries.replaceChildren();
-  myControls.mySaveEntries.replaceChildren();
-  if (!mySaves.length) {
-    emptySearchRow(myControls.myTitleEntries, 4, emptyLocalMessage());
-    return;
-  }
-  if (!selectedTitle) {
-    if (!groups.size) emptySearchRow(myControls.myTitleEntries, 4, uiText`No saves match “${query}”.`);
-    for (const group of groups.values()) {
-      const full = allGroups.get(group.key);
-      const row = document.createElement('tr');
-      const title = document.createElement('td');
-      title.textContent = group.name;
-      if (group.titleId && group.titleId !== group.name) {
-        const titleId = document.createElement('span');
-        titleId.className = 'title-id';
-        titleId.textContent = group.titleId;
-        title.appendChild(titleId);
-      }
-      const count = document.createElement('td');
-      count.textContent = group.saves.length === full.saves.length
-        ? `${full.saves.length}` : `${group.saves.length} / ${full.saves.length}`;
-      const size = document.createElement('td');
-      size.textContent = `${(full.bytes / 0x100000).toFixed(1)} MiB`;
-      const actions = document.createElement('td');
-      const open = document.createElement('button');
-      open.type = 'button';
-      open.className = 'secondary';
-      open.textContent = uiText('View saves');
-      open.addEventListener('click', (event) => { event.stopPropagation(); selectMyTitle(group.key); });
-      actions.appendChild(open);
-      row.append(title, count, size, actions);
-      row.addEventListener('click', () => selectMyTitle(group.key));
-      attachSaveContextMenu(row, [{ label: 'View saves', run: () => selectMyTitle(group.key) }], () => selectMyTitle(group.key));
-      myControls.myTitleEntries.appendChild(row);
-    }
-    return;
-  }
-  const saves = query ? (groups.get(selectedTitle)?.saves || []) : selectedGroup.saves;
-  if (!saves.length) emptySearchRow(myControls.mySaveEntries, 3, uiText`No saves in this title match “${query}”.`);
-  for (const save of saves) {
-    const row = document.createElement('tr');
-    if (selectedLocalSave && localSaveKey(selectedLocalSave) === localSaveKey(save)) row.className = 'selected';
-    const file = document.createElement('td');
-    file.textContent = save.file.file;
-    const entryLabel = document.createElement('span');
-    entryLabel.className = 'title-id';
-    entryLabel.textContent = uiText`Entry ${save.entry.id}`;
-    file.appendChild(entryLabel);
-    const size = document.createElement('td');
-    size.textContent = `${(save.file.size / 0x100000).toFixed(1)} MiB`;
-    const actions = document.createElement('td');
-    const select = document.createElement('button');
-    select.type = 'button';
-    select.className = 'secondary';
-    select.textContent = selectedLocalSave && localSaveKey(selectedLocalSave) === localSaveKey(save) ? uiText('Selected') : uiText('Select');
-    select.addEventListener('click', (event) => { event.stopPropagation(); selectMySave(save); });
-    actions.appendChild(select);
-    row.append(file, size, actions);
-    row.addEventListener('click', () => selectMySave(save));
-    attachSaveContextMenu(row, localSaveActions(save), () => selectMySave(save));
-    myControls.mySaveEntries.appendChild(row);
-  }
+  classicLibraryTree.render({
+    saves: searchedMySaves(),
+    users: cmpLocalUsers,
+    filter: myControls.localUserSelect.value.toLowerCase(),
+    busy: mySaveOperation,
+    selected: selectedLocalSave,
+    emptyText: query && mySaves.length ? uiText`No saves match “${query}”.` : emptyLocalMessage(),
+  });
 }
 
 myControls.mySavesSearch.addEventListener('input', () => renderMySaves());
@@ -746,7 +693,7 @@ function applyMySaveSelection(save) {
   myControls.selectedSaveDetails.textContent = uiText`${save.file.file} · Entry ${save.entry.id} · ${(save.file.size / 0x100000).toFixed(1)} MiB · ${save.entry.title}`;
   myControls.resignPanel.hidden = true;
   renderMySaves();
-  goToLibraryStep(1);
+  goToLibraryStep(0);
   myStatus(uiText`${save.file.file} selected. Choose what you want to do next.`);
   return true;
 }
