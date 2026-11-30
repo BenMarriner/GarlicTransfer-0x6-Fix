@@ -86,7 +86,7 @@
           "to": "Garlic-Firewall-Helper.bat"
         }
       ],
-      "icon": "build/icons"
+      "icon": "electron/icon.png"
     },
     "nsis": {
       "oneClick": false,
