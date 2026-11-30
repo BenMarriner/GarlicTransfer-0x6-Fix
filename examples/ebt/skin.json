@@ -1,0 +1,51 @@
+{
+  "version": 2,
+  "name": "EBT",
+  "mode": "dark",
+  "baseLayout": "tree",
+  "layout": "layout.html",
+  "stylesheet": "theme.css",
+  "brand": {
+    "name": "EBT",
+    "logo": "logo.svg"
+  },
+  "colors": {
+    "bg": "#0b0904",
+    "bg-main": "#0b0904",
+    "bg-sidebar": "#0d0a05",
+    "bg-card": "#151006",
+    "bg-input": "#090702",
+    "bg-status": "#120e05",
+    "border": "#604b1b",
+    "border-focus": "#e6bc53",
+    "text": "#fff8e9",
+    "text-2": "#c4b282",
+    "text-3": "#ad985f",
+    "primary": "#d8aa39",
+    "primary-hover": "#edc355",
+    "primary-border": "#f3ce72",
+    "primary-text": "#171000",
+    "primary-hover-text": "#171000",
+    "danger": "#7b3028",
+    "danger-border": "#c46950",
+    "success": "#b5cb74",
+    "gold": "#d8aa39",
+    "skin-panel": "#151006",
+    "skin-hover": "#2c210c",
+    "skin-edgeFocus": "#d8aa39",
+    "skin-selected": "#392b0d",
+    "skin-accent": "#e6bc53",
+    "skin-edge": "#604b1b",
+    "skin-inputEdge": "#604b1b",
+    "skin-focus": "#f3ce72",
+    "skin-input": "#090702",
+    "skin-muted": "#c4b282",
+    "skin-text": "#fff8e9",
+    "skin-link": "#f3ce72",
+    "skin-hover-text": "#fff8e9",
+    "skin-selected-text": "#fff8e9"
+  },
+  "pages": {
+    "console": "console.html"
+  }
+}

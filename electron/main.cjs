@@ -1,7 +1,8 @@
-const { loadSkins, getSkinMascot, externalSkinsFolder } = require('./skins.cjs');
+const { loadSkins, getSkinMascot, getSkinTheme, resolveSkinAsset, externalSkinsFolder } = require('./skins.cjs');
+const { registerSkinScheme, registerSkinHandler } = require('./skin_protocol.cjs');
 const { resolveMetadata, readManifestEntry, localSaveFile } = require('./download_layout.cjs');
 const { metadataPath, otherDataPath } = require('./folder_paths.js');
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -23,6 +24,7 @@ const { registerAccountClose } = require('./account_close.cjs');
 const { LocalHelper } = require('./local_helper.cjs');
 const { recordConsoleNames } = require('./console_names.cjs');
 const { resourceRoot, localWorkerElf, workDir, pythonBin } = require('./paths.cjs');
+registerSkinScheme(protocol);
 let window;
 let interfaceLanguage = 'en';
 let active = null;
@@ -583,6 +585,7 @@ async function loadInterface(language, page) {
 }
 
 app.whenReady().then(() => {
+  registerSkinHandler(protocol, url => resolveSkinAsset(path.join(__dirname, 'skins'), skinsFolder(), url));
   window = new BrowserWindow({
     width: 1380,
     height: 900,
@@ -915,6 +918,7 @@ registerSaveEditor({
 function skinsFolder() { return externalSkinsFolder(app.isPackaged, app.getPath('exe'), app.getAppPath()); }
 ipcMain.handle('skins:list', () => loadSkins(path.join(__dirname, 'skins'), skinsFolder()));
 ipcMain.handle('skins:mascot', (_event, id) => getSkinMascot(path.join(__dirname, 'skins'), skinsFolder(), id));
+ipcMain.handle('skins:theme', (_event, id) => getSkinTheme(path.join(__dirname, 'skins'), skinsFolder(), id));
 ipcMain.handle('skins:open', async () => {
   const folder = skinsFolder(); fs.mkdirSync(folder, { recursive: true });
   const error = await shell.openPath(folder); if (error) throw new Error(error);

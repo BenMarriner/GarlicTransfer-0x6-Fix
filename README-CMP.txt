@@ -1,5 +1,5 @@
-GarlicTransfer - Editor Popup and Right-Click Actions
-Source: GitHub main 974ac25e2a650a13fe0725eea1dc91089f1d83b7 (v0.4.5)
+GarlicTransfer - External UI Themes
+Source: GitHub main 97d273262d0c3247800e2a3a4404faadb68b7969 (v0.4.14)
 The upstream app version values are preserved.
 Our changes are rebased onto this upstream revision.
 
@@ -12,12 +12,12 @@ verify file content with fresh hashes. Our editor, batch PPSA, account, skin,
 folder and local-worker additions are retained.
 
 INSTALL
-Close GarlicTransfer. Merge the update ZIP's resources folder into the resources
-folder of a v0.4.5 installation, replacing app.asar,
-poc/dt_save_editor.py, poc/dt_layout.py, poc/dt_local_saves.py,
-poc/dt_metadata.py and poc/local_worker/garlic-local-worker.elf.
-Stop the old local helper on the PS5
-before deploying the updated payload. Run GarlicTransfer normally.
+For the complete Windows package, extract into a new folder and run
+GarlicTransfer.exe. For the Resources package, close GarlicTransfer v0.4.14
+and merge the resources folder into its installation, replacing existing files.
+Copy Skins beside GarlicTransfer.exe. Choose EBT in the sidebar Skin selector.
+The normal starting layout remains Garlic Classic. The separate theme pack
+also includes a top-navigation template for creating your own layout.
 
 LOCAL WORKER NAME
 The local payload calls sceKernelSetProcessName("GarlicWorker.elf") at startup.
@@ -332,7 +332,7 @@ skin folders into it to keep using them; nothing is moved automatically.
 Copy the provided skin-template/my-onion folder into that opened folder.
 Edit its skin.json name/colors and replace mascot.png with your PNG.
 Click Reload in the sidebar, then select My Onion. No rebuild is needed.
-Skin files contain data and PNG only.
+Version 1 skin files contain JSON and PNG only.
 Missing colors use light/dark defaults. Bad files report a message while
 other skins load. Missing artwork uses the Spicy Garlic mascot. Low-contrast
 text palettes fall back to readable defaults. A removed selected skin shows
@@ -385,23 +385,23 @@ INCLUDED TREE CLEANUP
 - All previous changes and external skin formats are included.
 
 VALIDATION
-577 Node tests and 145 Python tests passed locally. Native checks exercise the
-PPSA parser, verified file writes and shutdown control, including waiting for a
-failed unmount to succeed before restoring credentials or deleting files. The separate
-native helper transport suite passed 14 tests. The PS5 payload cross-compiled
-with the pinned toolchain. Windows CI and live PS5 execution still need testing.
-The packaged Electron files match the tested source.
-Name entry, automatic saving, Enter, Cancel/Escape, failed-save retry, focus,
-caret retention and current-name tooltips are covered by DOM event tests.
-Windows appearance and native input still need testing on your machine.
-No live PS5 test performed.
+The complete Node 22 suite passed 821 tests with 2 skipped and no failures.
+The Python 3.12 suite passed all 162 tests using requirements.txt dependencies.
+The syntax checks passed. Theme tests cover original controls, unsaved values,
+listeners, switching, missing assets, rejected markup, path confinement,
+reload revisions, shared save actions and version 1 compatibility.
+Windows/macOS execution and live PS5 operation still need testing.
+Electron 28.3.3 visual checks at 1000x680 loaded both themes through the
+asset protocol. All 138 original controls stayed intact over nine theme
+switches, including classic/version 1 restoration and shared save actions.
+The included local-worker payload is unchanged from upstream v0.4.14.
 
 CONTENTS
-The update ZIP contains resources/app.asar and
-resources/poc/local_worker/garlic-local-worker.elf, plus this README.
-The source ZIP opens directly at the project root, with source and tests.
-skin-template/my-onion/: editable external add-in example.
-poc/local_worker/: matching helper source and GPL license.
+The Windows ZIP includes the v0.4.14 runtime with the tested app.asar and EBT.
+The Resources ZIP replaces resources/app.asar and adds Skins/ebt beside the app.
+The source ZIP contains the complete project, tests and both theme examples.
+The theme example ZIP contains Skins/ebt and Skins/layout-theme-template.
+skin-template/my-onion/ remains the simple version 1 color-and-mascot example.
 
 MASCOT LOADING FIX (v0.3.3)
 Mascots remain invisible until their image load event. The reserved image
@@ -419,3 +419,58 @@ SQLite readers and test fixtures close their connections explicitly, including
 query failures. This releases database files before temporary-folder cleanup.
 POSIX privilege tests run only on POSIX; Windows pairing behavior has a separate
 test. All languages, plain title lists and original artwork are retained.
+
+EXTERNAL UI THEMES
+Version 1 colour-and-mascot skins work without changes or extra theme files.
+Version 2 adds optional layout.html, theme.css, console.html and branding assets. All files
+stay in %root%/Skins/<theme-name>. Use Open/Reload beside the Skin selector.
+No rebuild is needed after installing or editing a theme.
+
+Layouts place the current app components using nine empty data-ui-slot
+placeholders: brand, navigation, users, skins, footer, status, connection,
+pages and log. Core controls, listeners, accounts, file trees, editor windows,
+network settings and save operations are reused. Layout themes can rearrange
+these components and change CSS. They do not load custom JavaScript.
+
+Buttons and drop targets call shared app actions through data-ui-action.
+The optional Encrypt / Decrypt page uses the current save workflows. It is
+available in version 2 themes; the normal sidebar behavior stays unchanged.
+Missing or invalid layout assets show a warning and use the default layout.
+Switching themes restores the original controls and removes the old stylesheet.
+Images and fonts load only from the selected theme folder through garlic-skin.
+
+See examples/ebt and examples/layout-theme-template in the source package for
+complete manifests, layouts, CSS and short instructions. Simple colour skins
+need no updates when this support is installed. Core component improvements
+carry through to layout themes. Future changes to component names or new
+layout sections may require an advanced theme to be updated.
+
+EBT BLACK-AND-GOLD DASHBOARD
+The EBT theme follows the supplied black-and-gold design, including its
+original logo, radar panel, pairing status, Quick Actions and activity area.
+It uses the current discovery table with JB/OFW choices and network controls.
+Quick Actions call the normal Download, Upload and Local files screens.
+The radar is decorative. Pairing, connection status and activity use live data.
+Both app.asar and Skins/ebt are included in the Resources update. Copy both.
+
+Advanced themes can optionally set pages.console to a separate HTML file.
+Keep console-discovery and console-pairing slots once each in that file.
+console-heading is optional. Original page controls and headings restore when
+the theme changes, including their values, listeners and current status.
+Colour-and-mascot skins still need no changes.
+
+MOD SKIN GROUP
+The sidebar Skin selector lists design-changing skins under --MOD--.
+The heading is not selectable. Normal colour/mascot skins stay in the regular
+list, with Garlic Classic first. Both lists sort by display name.
+Version 2 skins with layout HTML, custom CSS or page templates are identified
+automatically. Their folder and saved selection IDs do not change.
+A missing or invalid MOD asset keeps its entry in that group and reports the
+usual fallback warning. Colour/mascot-only skins need no extra fields.
+
+MOD CLEANUP
+Unchanged healthy layouts and branding stay in place during Reload, preserving
+scroll and avoiding extra artwork loads. Edited assets are rechecked; failed
+assets can be retried with Reload. Mascot requests avoid layout asset scans.
+Theme folder scans stop at 4,096 entries or 16 folder levels. Invalid templates
+cannot reuse the app-generated stylesheet ID. Function notes remain short.

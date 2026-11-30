@@ -116,3 +116,171 @@ test('stale load events cannot reveal pending or Classic mascots', async (t) => 
   assert.equal(current.style.visibility, 'hidden');
   assert.equal(current.getAttribute('src'), null);
 });
+
+// Function = Layout Skin Fixture
+async function advanced(t) {
+  const fs = require('node:fs'), path = require('node:path');
+  const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '../electron/index.html'), 'utf8'), { url: 'file:///app/electron/index.html' });
+  t.after(() => dom.window.close());
+  const { document } = dom.window;
+  const layout = '<div class="custom-layout">' + ['brand', 'navigation', 'users', 'skins', 'footer', 'status', 'connection', 'pages', 'log']
+    .map(name => `<div data-ui-slot="${name}"></div>`).join('') + '</div>';
+  const bridge = {
+    getSkins: async () => ({ skins: [
+      { id: 'alpha', name: 'Alpha', mode: 'dark', colors: {} },
+      { id: 'ext-ebt', name: 'EBT', version: 2, baseLayout: 'classic', mode: 'dark', colors: { primary: '#aa1122' } },
+    ], warnings: [] }),
+    getSkinMascot: async id => ({ mascot: `data:image/png;base64,${id}`, warnings: [] }),
+    getSkinTheme: async () => ({ layout, stylesheet: 'garlic-skin://ext-ebt/theme.css?v=1', baseLayout: 'classic', brandName: 'EBT', logo: 'garlic-skin://ext-ebt/logo.svg?v=1', warnings: [] }),
+    getSettings: async () => ({}), saveSettings: async () => {}, openSkinsFolder: async () => {},
+  };
+  const modes = [], api = create(document, bridge, value => modes.push(value));
+  await api.reload('alpha'); await tick();
+  return { dom, document, bridge, modes, api };
+}
+
+test('v2 applies the shared layout and branding, then a v1 skin restores the original structure', async t => {
+  const f = await advanced(t);
+  const title = f.document.title;
+  const settings = f.document.getElementById('settingsPage');
+  await f.api.apply('ext-ebt');
+  assert.equal(f.modes.at(-1), false);
+  assert.equal(f.document.querySelector('[data-ui-theme-host] #settingsPage'), settings);
+  assert.equal(f.document.body.style.getPropertyValue('--primary'), '#aa1122');
+  assert.equal(f.document.querySelector('.classic-brand strong').textContent, 'EBT');
+  assert.equal(f.document.title, 'EBT');
+  const logo = f.document.querySelector('.theme-brand-logo');
+  assert.equal(logo.style.visibility, 'hidden');
+  logo.dispatchEvent(new f.dom.window.Event('load'));
+  assert.equal(logo.style.visibility, 'visible');
+  await f.api.apply('alpha');
+  assert.equal(f.modes.at(-1), true);
+  assert.equal(f.document.querySelector('[data-ui-theme-host]'), null);
+  assert.equal(f.document.querySelector('.classic-brand').textContent, 'GarlicTransfer');
+  assert.equal(f.document.title, title);
+  assert.equal(f.document.querySelector('.main #settingsPage'), settings);
+});
+
+test('a stale layout response cannot replace a newly selected v1 skin', async t => {
+  const f = await advanced(t);
+  let finish;
+  f.bridge.getSkinTheme = () => new Promise(resolve => { finish = resolve; });
+  const pending = f.api.apply('ext-ebt');
+  await f.api.apply('alpha');
+  finish({ layout: '<script>throw new Error("old")</script>', baseLayout: 'classic' });
+  await pending;
+  assert.equal(f.document.body.dataset.skin, 'alpha');
+  assert.equal(f.document.querySelector('[data-ui-theme-host]'), null);
+  assert.equal(f.modes.at(-1), true);
+  assert.ok(!f.document.getElementById('skinWarningList').textContent.includes('script'));
+});
+
+test('an invalid v2 layout falls back with a warning while its appearance remains usable', async t => {
+  const f = await advanced(t);
+  f.bridge.getSkinTheme = async () => ({ layout: '<main>Missing components</main>', baseLayout: 'classic', warnings: [] });
+  await f.api.apply('ext-ebt');
+  assert.equal(f.document.querySelector('[data-ui-theme-host]'), null);
+  assert.equal(f.document.querySelector('body > .sidebar').hidden, false);
+  assert.equal(f.document.getElementById('uiLayout').value, 'ext-ebt');
+  assert.equal(f.document.body.style.getPropertyValue('--primary'), '#aa1122');
+  assert.match(f.document.getElementById('skinWarningList').textContent, /Missing theme component/);
+});
+
+test('a failed logo hides its image and leaves the theme brand text available', async t => {
+  const f = await advanced(t);
+  await f.api.apply('ext-ebt');
+  const logo = f.document.querySelector('.theme-brand-logo');
+  logo.dispatchEvent(new f.dom.window.Event('error'));
+  assert.equal(logo.hidden, true);
+  assert.equal(logo.getAttribute('src'), null);
+  assert.equal(f.document.querySelector('.classic-brand strong').textContent, 'EBT');
+  assert.match(f.document.getElementById('skinWarningList').textContent, /theme logo could not display/);
+});
+
+test('a first layout selection retains a busy operation that started under a v1 skin', async t => {
+  const f = await advanced(t);
+  f.document.dispatchEvent(new f.dom.window.CustomEvent('garlic-ui-busy', { detail: { busy: true } }));
+  await f.api.apply('ext-ebt');
+  const decrypt = f.document.querySelector('#cryptoPage [data-ui-action="decrypt-save"]');
+  assert.equal(decrypt.disabled, true);
+  f.document.dispatchEvent(new f.dom.window.CustomEvent('garlic-ui-busy', { detail: { busy: false } }));
+  assert.equal(decrypt.disabled, false);
+});
+
+test('an optional page template passes through skin loading and restores on v1 selection', async t => {
+  const f = await advanced(t), theme = await f.bridge.getSkinTheme();
+  const card = f.document.getElementById('consoleDiscoveryCard');
+  const original = [...f.document.getElementById('consolePage').childNodes];
+  f.bridge.getSkinTheme = async () => ({ ...theme, pages: { console: '<div class="discovery-columns"><main data-ui-slot="console-discovery"></main><aside data-ui-slot="console-pairing"></aside></div>' } });
+  await f.api.apply('ext-ebt');
+  assert.equal(f.document.querySelector('.discovery-columns #consoleDiscoveryCard'), card);
+  await f.api.apply('alpha');
+  assert.deepEqual([...f.document.getElementById('consolePage').childNodes], original);
+});
+
+test('design mods sort beneath a nonselectable MOD group without changing saved skin IDs', async t => {
+  const f = await advanced(t), saved = [];
+  const result = { skins: [
+    { id: 'zulu', name: 'Zulu', mode: 'dark', colors: {} },
+    { id: 'ext-zmod', name: 'Zulu Mod', version: 2, isMod: true, mode: 'dark', colors: {} },
+    { id: 'palette', name: 'Palette', version: 2, isMod: false, mode: 'dark', colors: {} },
+    { id: 'alpha', name: 'Alpha', mode: 'dark', colors: {} },
+    { id: 'ext-ebt', name: 'EBT', version: 2, isMod: true, mode: 'dark', colors: {} },
+  ], warnings: [] };
+  f.bridge.getSkins = async () => result;
+  f.bridge.getSettings = async () => ({ preserved: 42 });
+  f.bridge.saveSettings = async settings => { saved.push(settings); };
+  await f.api.reload('ext-ebt');
+  const select = f.document.getElementById('uiLayout');
+  assert.deepEqual([...select.children].map(node => node.tagName), ['OPTION', 'OPTION', 'OPTION', 'OPTION', 'OPTGROUP']);
+  assert.deepEqual([...select.querySelectorAll(':scope > option')].map(option => option.textContent), ['Garlic Classic', 'Alpha', 'Palette', 'Zulu']);
+  const mods = select.querySelector('optgroup');
+  assert.equal(mods.label, '--MOD--');
+  assert.deepEqual([...mods.children].map(option => option.textContent), ['EBT', 'Zulu Mod']);
+  assert.equal([...select.options].some(option => option.value === '--MOD--'), false);
+  assert.equal(select.value, 'ext-ebt');
+  select.value = 'alpha'; select.dispatchEvent(new f.dom.window.Event('change'));
+  await tick(); await tick();
+  assert.deepEqual(saved, [{ preserved: 42, uiLayout: 'alpha' }]);
+  await f.api.reload('ext-ebt');
+  assert.equal(select.value, 'ext-ebt');
+  f.bridge.getSkins = async () => ({ skins: result.skins.filter(skin => skin.isMod !== true), warnings: [] });
+  await f.api.reload('alpha');
+  assert.equal(select.querySelector('optgroup'), null);
+  assert.equal(select.value, 'alpha');
+});
+
+test('unchanged MOD reload preserves the shell, logo and scroll, and failed assets retry', async t => {
+  const f = await advanced(t), initial = { ...await f.bridge.getSkinTheme(), revision: 'first' };
+  let theme = initial;
+  f.bridge.getSkinTheme = async () => theme;
+  await f.api.apply('ext-ebt');
+  const host = f.document.querySelector('[data-ui-theme-host]');
+  const pane = f.document.querySelector('.custom-layout'); pane.scrollTop = 123;
+  const logo = f.document.querySelector('.theme-brand-logo');
+  const mascot = f.document.querySelector('.cmp-brand img');
+  const link = f.document.getElementById('skinThemeStylesheet');
+  link.dispatchEvent(new f.dom.window.Event('load'));
+  logo.dispatchEvent(new f.dom.window.Event('load'));
+  mascot.dispatchEvent(new f.dom.window.Event('load'));
+  await f.api.reload('ext-ebt');
+  assert.equal(f.document.querySelector('[data-ui-theme-host]'), host);
+  assert.equal(f.document.querySelector('.custom-layout'), pane);
+  assert.equal(pane.scrollTop, 123);
+  assert.equal(f.document.querySelector('.theme-brand-logo'), logo);
+  assert.equal(f.document.querySelector('.cmp-brand img'), mascot);
+  assert.equal(logo.style.visibility, 'visible');
+  assert.equal(mascot.style.visibility, 'visible');
+  logo.dispatchEvent(new f.dom.window.Event('error'));
+  await f.api.reload('ext-ebt');
+  assert.equal(f.document.querySelector('[data-ui-theme-host]'), host, 'A logo retry need not remount working controls');
+  assert.notEqual(f.document.querySelector('.theme-brand-logo'), logo);
+  link.dispatchEvent(new f.dom.window.Event('error'));
+  await f.api.reload('ext-ebt');
+  assert.notEqual(f.document.getElementById('skinThemeStylesheet'), link);
+  assert.ok(f.document.querySelector('[data-ui-theme-host]'));
+  const current = f.document.querySelector('[data-ui-theme-host]');
+  theme = { ...initial, revision: 'changed' };
+  await f.api.reload('ext-ebt');
+  assert.notEqual(f.document.querySelector('[data-ui-theme-host]'), current);
+});

@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "name": "Top Navigation Template",
+  "mode": "dark",
+  "baseLayout": "tree",
+  "layout": "layout.html",
+  "stylesheet": "theme.css",
+  "brand": {
+    "name": "GarlicTransfer"
+  },
+  "colors": {}
+}
