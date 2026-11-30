@@ -1478,10 +1478,44 @@ myControls.refreshMySavesBtn.addEventListener('click', () => runMyOperation(asyn
   myStatus(mySaves.length ? uiText`Found ${mySaves.length} local save file(s).` : emptyLocalMessage());
 }));
 
-myControls.decryptExternalBtn.addEventListener('click', () => runMyOperation(async () => {
-  const inputs = await window.saveEditor.chooseInput();
-  await decryptInputs(inputs, { external: true });
-}));
+// Function Decrypt Another Save
+function decryptAnotherSave(droppedPath) {
+  return runMyOperation(async () => {
+    const inputs = droppedPath ? [droppedPath] : await window.saveEditor.chooseInput();
+    await decryptInputs(inputs, { external: true });
+  });
+}
+myControls.decryptExternalBtn.addEventListener('click', () => decryptAnotherSave());
+
+// Function Theme Save Actions
+function showLibraryWorkspace() {
+  showPage('library');
+  myControls.mySavesTab.hidden = false;
+  goToLibraryStep(decryptedWorkspace ? 2 : selectedLocalSave ? 1 : 0);
+}
+function refreshLibraryPage() {
+  goToLibraryStep(decryptedWorkspace ? 2 : selectedLocalSave ? 1 : 0);
+  return runMyOperation(async () => {
+    await loadLocalProfiles();
+    myStatus(mySaves.length ? uiText('Select a save to get started.') : emptyLocalMessage());
+  });
+}
+function themeSaveAction(action) {
+  if (saveControlsBlocked()) {
+    myStatus(uiText('Finish the current transfer or save operation first.'));
+    return null;
+  }
+  showLibraryWorkspace();
+  return action();
+}
+window.GarlicUiActions.register('open-library', ({ refresh = true } = {}) => {
+  showLibraryWorkspace();
+  return refresh ? refreshLibraryPage() : true;
+});
+window.GarlicUiActions.register('decrypt-save', ({ path } = {}) => themeSaveAction(() => decryptAnotherSave(path)));
+window.GarlicUiActions.register('encrypt-save', ({ path } = {}) => themeSaveAction(() => openExternalEncrypt(path)));
+window.GarlicUiActions.register('encrypt-current-save', () => themeSaveAction(() => runMyOperation(encryptWorkspace)));
+
 
 // Function = Save Drop Targets
 {
@@ -1954,11 +1988,7 @@ for (const tab of document.querySelectorAll('.nav-item')) {
   tab.addEventListener('click', () => {
     myControls.mySavesTab.hidden = tab.dataset.page !== 'library';
     if (tab.dataset.page === 'library') {
-      goToLibraryStep(decryptedWorkspace ? 2 : selectedLocalSave ? 1 : 0);
-      runMyOperation(async () => {
-        await loadLocalProfiles();
-        myStatus(mySaves.length ? uiText('Select a save to get started.') : emptyLocalMessage());
-      });
+      void refreshLibraryPage();
     }
   });
 }

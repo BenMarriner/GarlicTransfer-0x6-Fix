@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' garlic-skin:; img-src 'self' data: garlic-skin:; font-src 'self' data: garlic-skin:">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GarlicTransfer</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="cmp_skin.css">
 </head>
-<body>
+<body data-ui-page="console">
   <aside class="sidebar">
     <div class="brand"><span class="classic-brand">Garlic<strong>Transfer</strong></span><span class="cmp-brand cmp-only"><img alt="Spicy Garlic mascot"><span>Spicy<br>Garlic<small>GarlicTransfer</small></span></span></div>
     <nav class="nav">
@@ -16,6 +16,7 @@
       <button class="nav-item" data-page="download" type="button">Download</button>
       <button class="nav-item" data-page="upload" type="button">Upload</button>
       <button class="nav-item" data-page="library" type="button">Library</button>
+      <button id="themeCryptoNav" class="nav-item" data-page="crypto" data-layout-theme-only type="button" hidden>Encrypt / Decrypt</button>
       <button id="cmpCryptoNav" class="cmp-nav-btn cmp-only" type="button">Encrypt / Decrypt</button>
       <div class="nav-divider"></div>
       <button class="nav-item" data-page="settings" type="button">Settings</button>
@@ -74,7 +75,7 @@
           <p class="page-desc">Find PlayStations and choose your JB helper and source or receiving PS5.</p>
         </div>
 
-        <div class="card">
+        <div id="consoleDiscoveryCard" class="card">
           <div class="console-locator-heading">
             <h3>Find PlayStations</h3>
             <button id="discoverBtn" class="btn-primary" type="button">Find PlayStations</button>
@@ -389,6 +390,16 @@
         <section id="localBrowser" class="card" hidden><table><tbody id="localEntries"></tbody></table></section>
       </section>
 
+      <section id="cryptoPage" class="page" data-layout-theme-only hidden>
+        <div class="page-header"><h2>Encrypt / Decrypt</h2></div>
+        <div class="card">
+          <button id="cryptoDecryptBtn" type="button" class="secondary" data-ui-action="decrypt-save" data-ui-drop="true" aria-describedby="cryptoDecryptHint">Decrypt another save…</button>
+          <p id="cryptoDecryptHint" class="hint">Choose encrypted save files or drop one encrypted ZIP here.</p>
+          <button id="cryptoEncryptBtn" type="button" class="secondary" data-ui-action="encrypt-save" data-ui-drop="true" aria-describedby="cryptoEncryptHint">Encrypt Your Save</button>
+          <p id="cryptoEncryptHint" class="hint">Choose a decrypted ZIP or drop a decrypted folder or ZIP here.</p>
+        </div>
+      </section>
+
       <!-- ═══ Settings ═══ -->
       <section id="settingsPage" class="page" hidden>
         <div class="page-header">
@@ -634,6 +645,8 @@
   <script src="folder_paths.js"></script>
   <script src="cmp_skin.js"></script>
   <script src="tree_bridge.js"></script>
+  <script src="ui_actions.js"></script>
+  <script src="theme_layout.js"></script>
   <script src="skin_appearance.js"></script>
   <script src="download_search.js"></script>
   <script src="console_info.js"></script>

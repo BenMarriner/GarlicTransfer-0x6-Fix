@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('saveTransfer', {
   confirm: (message) => ipcRenderer.invoke('app:confirm', message),
   getSkins: () => ipcRenderer.invoke('skins:list'),
   getSkinMascot: (id) => ipcRenderer.invoke('skins:mascot', id),
+  getSkinTheme: (id) => ipcRenderer.invoke('skins:theme', id),
   openSkinsFolder: () => ipcRenderer.invoke('skins:open'),
   pairingAvailable: true,
   firewallAvailable: process.platform === 'win32',

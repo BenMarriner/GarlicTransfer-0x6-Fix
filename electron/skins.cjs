@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const defaults = require('./skin_defaults.json');
+const { readTheme, readThemeAsset } = require('./skin_theme.cjs');
 
 const definitions = new Map(), artwork = new Map();
 const directoryName = /^[a-z][a-z0-9-]{0,47}$/;
@@ -48,10 +49,10 @@ function contrast(a, b) {
 }
 
 // Function Skin Loading.
-function readSkin(folder, id, warnings) {
+function readSkin(folder, id, warnings, { loadTheme = true } = {}) {
   const raw = definition(folder);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Skin metadata must be a JSON object');
-  if (raw.version !== 1 || typeof raw.name !== 'string' || !raw.name.trim()) throw new Error('Expected version 1 and a non-empty name');
+  if (![1, 2].includes(raw.version) || typeof raw.name !== 'string' || !raw.name.trim()) throw new Error('Expected version 1 or 2 and a non-empty name');
   const name = raw.name.trim().length > 40 ? 'NAME-TO-LONG' : raw.name.trim();
   if (name === 'NAME-TO-LONG' && raw.name.trim().length > 40) warnings.push('Skin name exceeds 40 characters; displaying NAME-TO-LONG.');
   if (raw.mode !== undefined && !['light', 'dark'].includes(raw.mode)) throw new Error('Mode must be light or dark');
@@ -81,12 +82,27 @@ function readSkin(folder, id, warnings) {
       if (raw.colors && Object.hasOwn(raw.colors, key)) warnings.push(`${name}: ${key} adjusted for readability.`);
     }
   }
+  const skin = { id, name, mode, colors };
+  let theme;
+  if (raw.version === 2) {
+    if (loadTheme) {
+      try { theme = readTheme(folder, id, raw, name); }
+      catch (error) { warnings.push(`${name}: ${error.message}; using the standard layout.`); }
+    }
+    Object.assign(skin, {
+      version: 2, baseLayout: theme?.baseLayout || (raw.baseLayout === 'classic' ? 'classic' : 'tree'),
+      hasTheme: Boolean(theme), themeRevision: theme?.revision || '',
+      isMod: raw.layout !== undefined || raw.stylesheet !== undefined || Boolean(raw.pages && Object.keys(raw.pages).length),
+    });
+  }
   let image;
-  try {
-    if (typeof raw.mascot !== 'string' || !/\.png$/i.test(raw.mascot)) throw new Error('Mascot must be PNG');
-    image = fileDetails(folder, raw.mascot, 4 * 1024 * 1024);
-  } catch (error) { warnings.push(`${name}: ${error.message}; using default mascot.`); }
-  return { skin: { id, name, mode, colors }, image };
+  if (raw.version === 1 || raw.mascot !== undefined) {
+    try {
+      if (typeof raw.mascot !== 'string' || !/\.png$/i.test(raw.mascot)) throw new Error('Mascot must be PNG');
+      image = fileDetails(folder, raw.mascot, 4 * 1024 * 1024);
+    } catch (error) { warnings.push(`${name}: ${error.message}; using default mascot.`); }
+  }
+  return { skin, image, theme };
 }
 
 // Function Skin Discovery.
@@ -127,15 +143,10 @@ function loadMascot(image) {
 // Function Selected Mascot.
 function getSkinMascot(bundled, external, id) {
   const warnings = [];
-  const externalId = typeof id === 'string' && id.startsWith('ext-');
-  const folderName = externalId ? id.slice(4) : id;
-  let selected;
   try {
-    if (typeof folderName !== 'string' || !directoryName.test(folderName)) throw new Error('Invalid skin ID');
-    const folder = path.join(externalId ? external : bundled, folderName);
-    if (!fs.lstatSync(folder).isDirectory() || fs.lstatSync(folder).isSymbolicLink()) throw new Error('Invalid skin folder');
+    const folder = themeFolder(bundled, external, id);
     const imageWarnings = [];
-    selected = readSkin(folder, id, imageWarnings);
+    const selected = readSkin(folder, id, imageWarnings, { loadTheme: false });
     // Metadata warnings remain in the catalog; selected artwork warnings stay here.
     warnings.push(...imageWarnings.filter((message) => message.includes('using default mascot')));
     if (selected.image) {
@@ -144,7 +155,7 @@ function getSkinMascot(bundled, external, id) {
     }
   } catch (error) { warnings.push(`Selected skin unavailable: ${error.message}; using default mascot.`); }
   try {
-    const fallback = readSkin(path.join(bundled, 'cmp'), 'cmp', []);
+    const fallback = readSkin(path.join(bundled, 'cmp'), 'cmp', [], { loadTheme: false });
     if (!fallback.image) throw new Error('Default mascot unavailable');
     return { mascot: loadMascot(fallback.image), warnings, revision: `fallback|${fallback.image.signature}` };
   } catch (error) {
@@ -158,4 +169,38 @@ function externalSkinsFolder(packaged, executable, sourceRoot) {
   return path.join(packaged ? path.dirname(executable) : sourceRoot, 'Skins');
 }
 
-module.exports = { loadSkins, getSkinMascot, contrast, externalSkinsFolder };
+// Function Theme Folder
+function themeFolder(bundled, external, id) {
+  const externalId = typeof id === 'string' && id.startsWith('ext-');
+  const name = externalId ? id.slice(4) : id;
+  if (typeof name !== 'string' || !directoryName.test(name)) throw new Error('Invalid skin ID');
+  const folder = path.join(externalId ? external : bundled, name);
+  const stat = fs.lstatSync(folder);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Invalid skin folder');
+  return folder;
+}
+
+// Function Selected Theme
+function getSkinTheme(bundled, external, id) {
+  const warnings = [];
+  const fallback = { layout: '', pages: {}, stylesheet: '', baseLayout: 'tree', brandName: '', logo: '', revision: '', warnings };
+  try {
+    const folder = themeFolder(bundled, external, id);
+    const selected = readSkin(folder, id, warnings);
+    return selected.theme ? { ...selected.theme, warnings }
+      : { ...fallback, baseLayout: selected.skin.baseLayout || 'tree', brandName: selected.skin.name };
+  } catch (error) {
+    warnings.push(`Selected theme unavailable: ${error.message}; using the standard layout.`);
+    return fallback;
+  }
+}
+
+// Function Resolve Theme Asset
+function resolveSkinAsset(bundled, external, url) {
+  const id = new URL(url).hostname;
+  const folder = themeFolder(bundled, external, id);
+  if (definition(folder).version !== 2) throw new Error('Theme assets require a version 2 skin');
+  return readThemeAsset(folder, id, url);
+}
+
+module.exports = { loadSkins, getSkinMascot, getSkinTheme, resolveSkinAsset, contrast, externalSkinsFolder };

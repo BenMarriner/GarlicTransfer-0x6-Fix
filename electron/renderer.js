@@ -57,6 +57,8 @@ let browseSessionActive = false;
 let browseSessionVersion = 0;
 let finishConfirmationPending = false;
 let profileRoot = null;
+// Function Theme Actions
+window.GarlicUiActions = window.UiActions.create({ onError: error => status(error.message) });
 const selectedEntryIds = new Set();
 const downloadedEntryIds = new Set();
 let cmpFilesRequest = 0;
@@ -598,6 +600,7 @@ function busy(value, { keepDialogs = false } = {}) {
   }
   updateSelection();
   document.dispatchEvent(new Event('transfer-state-changed'));
+  document.dispatchEvent(new CustomEvent('garlic-ui-busy', { detail: { busy: disabled } }));
 }
 
 function status(message) {
@@ -1119,6 +1122,7 @@ updateOracleMode();
 
 function showPage(name) {
   currentPage = name;
+  document.body.dataset.uiPage = name;
   updateConsoleDirection();
   cmpLayout.setPage(name);
   for (const el of document.querySelectorAll('.page')) el.hidden = true;
@@ -1131,6 +1135,16 @@ function showPage(name) {
 for (const btn of document.querySelectorAll('.nav-item')) {
   btn.addEventListener('click', () => showPage(btn.dataset.page));
 }
+
+for (const page of ['console', 'download', 'upload', 'library', 'settings', 'crypto']) {
+  window.GarlicUiActions.register(`open-${page}`, () => showPage(page));
+}
+window.GarlicUiActions.register('view-log', () => byId('logDock').classList.toggle('expanded'));
+document.addEventListener('theme-layout-changed', event => {
+  if (!event.detail?.active && currentPage === 'crypto') {
+    void window.GarlicUiActions.run('open-library', { refresh: false });
+  }
+});
 if (new URLSearchParams(location.search).get('page') === 'settings') showPage('settings');
 
 byId('logToggle').addEventListener('click', () => {
