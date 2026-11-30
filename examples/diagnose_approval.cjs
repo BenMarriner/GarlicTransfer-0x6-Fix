@@ -95,14 +95,30 @@ async function main() {
       + 'No metadata, save transfers, power confirmation or reboot command.\n');
     return 0;
   }
-  if (args.length && (args.length !== 2 || args[0] !== '--config')) throw new TypeError();
-  const config = parseConfig(await fs.readFile(args[1] || path.join(root, 'config.ini'), 'utf8'));
+  const inputError = (reason) => {
+    process.stdout.write(`${JSON.stringify({ type: 'diagnostic', event: 'launcher_input_error', reason })}\n`);
+    return 2;
+  };
+  if (args.length && (args.length !== 2 || args[0] !== '--config')) return inputError('invalid-arguments');
+  let config;
+  try {
+    config = parseConfig(await fs.readFile(args[1] || path.join(root, 'config.ini'), 'utf8'));
+  } catch (error) {
+    return inputError(error.code === 'ENOENT' ? 'config-not-found' : 'config-unreadable');
+  }
   let input = '';
   for await (const chunk of process.stdin) {
     input += chunk;
-    if (input.length > 65536) throw new TypeError();
+    if (input.length > 65536) return inputError('input-too-large');
   }
-  return runProbe(JSON.parse(input), config);
+  let options;
+  try {
+    // Windows text pipelines can prepend a UTF-8 BOM.
+    options = JSON.parse(input.replace(/^\uFEFF/, ''));
+  } catch {
+    return inputError('invalid-json');
+  }
+  return runProbe(options, config);
 }
 
 if (require.main === module) {

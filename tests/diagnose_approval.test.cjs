@@ -2,6 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { parseConfig, probeOptions, runProbe } = require('../examples/diagnose_approval.cjs');
 
 test('oracle config accepts whitespace and equals signs inside credential values', () => {
@@ -76,4 +80,39 @@ test('launcher errors never echo remote or process errors and still close relay'
   }), 2);
   assert.equal(stopped, true);
   assert.equal(logs.join(''), '{"type":"diagnostic","event":"launcher_error"}\n');
+});
+
+test('CLI identifies a missing config without exposing the path or input', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'garlic-probe-test-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, [
+    path.join(__dirname, '../examples/diagnose_approval.cjs'), '--config',
+    path.join(folder, 'private-config.ini'),
+  ], { input: '{"accountId":"private-account"}', encoding: 'utf8', timeout: 5000, windowsHide: true });
+  assert.equal(result.status, 2);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout), {
+    type: 'diagnostic', event: 'launcher_input_error', reason: 'config-not-found',
+  });
+});
+
+test('CLI distinguishes malformed JSON and accepts a Windows pipeline BOM without network access', (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'garlic-probe-test-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const config = path.join(folder, 'config.ini');
+  // Missing authorization stops runProbe before a relay or child can start.
+  fs.writeFileSync(config, 'useRemoteOracle=true\nworkerKey=\n');
+  const invoke = (input) => spawnSync(process.execPath, [
+    path.join(__dirname, '../examples/diagnose_approval.cjs'), '--config', config,
+  ], { input, encoding: 'utf8', timeout: 5000, windowsHide: true });
+  const invalid = invoke('private-invalid-json');
+  assert.equal(invalid.status, 2);
+  assert.equal(invalid.stderr, '');
+  assert.deepEqual(JSON.parse(invalid.stdout), {
+    type: 'diagnostic', event: 'launcher_input_error', reason: 'invalid-json',
+  });
+  const bom = invoke('\uFEFF{}');
+  assert.equal(bom.status, 2);
+  assert.equal(bom.stderr, '');
+  assert.deepEqual(JSON.parse(bom.stdout), { type: 'diagnostic', event: 'launcher_error' });
 });
