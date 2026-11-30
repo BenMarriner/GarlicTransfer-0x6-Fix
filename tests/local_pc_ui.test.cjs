@@ -268,7 +268,7 @@ test('Classic Local PC context menus open by keyboard and mouse and export the c
     assert.equal(menu.style.left, '120px');
     assert.equal(menu.style.top, '120px');
     assert.equal(menu.querySelectorAll('button').length, 7);
-    [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Export original').click();
+    [...menu.querySelectorAll('button')].find((button) => button.textContent === 'Export').click();
     await until(() => window.cmpFixture.calls.exports.length === 1, 'Keyboard PC export was not requested');
     await idle(context);
     assert.equal(window.cmpFixture.calls.exports[0].localSource, 'pc');
@@ -276,7 +276,7 @@ test('Classic Local PC context menus open by keyboard and mouse and export the c
     assert.equal(document.querySelector('.save-context-menu:not(.workspace-file-menu)'), null);
     const other = [...document.querySelectorAll('#mySaveEntries tr')].find((row) => row.textContent.includes('sdimg_sce_sdmemory'));
     other.dispatchEvent(new window.MouseEvent('contextmenu', { clientX: 200, clientY: 180, bubbles: true, cancelable: true }));
-    [...document.querySelectorAll('.save-context-menu:not(.workspace-file-menu) button')].find((button) => button.textContent === 'Export original').click();
+    [...document.querySelectorAll('.save-context-menu:not(.workspace-file-menu) button')].find((button) => button.textContent === 'Export').click();
     await until(() => window.cmpFixture.calls.exports.length === 2, 'Mouse PC export was not requested');
     await idle(context);
     assert.equal(window.cmpFixture.calls.exports[1].filename, 'sdimg_sce_sdmemory');
@@ -303,8 +303,7 @@ for (const view of ['classic', 'cmp']) {
       await until(() => pc.calls.jobs.some((job) => job.operation === 'decrypt')
         && document.querySelector('.wizard-panel[data-wizard="2"]').classList.contains('active'), 'First PC save did not decrypt');
       await idle(context);
-      document.querySelector('.wizard-panel[data-wizard="2"] [data-go="1"]').click();
-      document.querySelector('.wizard-panel[data-wizard="1"] [data-go="0"]').click();
+      document.querySelector('.wizard-panel[data-wizard="2"] [data-go="0"]').click();
       let prompts = 0;
       window.confirm = () => { prompts++; return false; };
       const target = view === 'classic'
@@ -313,7 +312,7 @@ for (const view of ['classic', 'cmp']) {
       assert.ok(target);
       target.dispatchEvent(new window.MouseEvent('contextmenu', { clientX: 30, clientY: 30, bubbles: true, cancelable: true }));
       const selector = view === 'classic' ? '.save-context-menu:not(.workspace-file-menu) button' : '.cmp-context button';
-      [...document.querySelectorAll(selector)].find((button) => button.textContent === 'Export original').click();
+      [...document.querySelectorAll(selector)].find((button) => button.textContent === 'Export').click();
       await pause();
       assert.equal(prompts, 1);
       assert.equal(window.cmpFixture.calls.exports.length, 0);
@@ -404,8 +403,7 @@ test('switching PC saves requires closing the previous decrypted workspace befor
     await idle(context);
     const editor = document.getElementById('fileEditor');
     editor.value = 'unsaved first-save edits'; editor.dispatchEvent(new window.Event('input'));
-    document.querySelector('.wizard-panel[data-wizard="2"] [data-go="1"]').click();
-    document.querySelector('.wizard-panel[data-wizard="1"] [data-go="0"]').click();
+    document.querySelector('.wizard-panel[data-wizard="2"] [data-go="0"]').click();
     const second = [...document.querySelectorAll('#cmpLibraryTree .cmp-file-open')]
       .find((button) => button.textContent.includes('sdimg_OTHER'));
     assert.ok(second);
@@ -963,14 +961,13 @@ test('a delayed native selection confirmation gates the requested context action
   try {
     await openLibrary(context); await selectFirstFile(context);
     document.getElementById('mySaveDecryptBtn').click(); await idle(context);
-    document.querySelector('.wizard-panel[data-wizard="2"] [data-go="1"]').click();
-    document.querySelector('.wizard-panel[data-wizard="1"] [data-go="0"]').click();
+    document.querySelector('.wizard-panel[data-wizard="2"] [data-go="0"]').click();
     let complete, prompts = 0;
     window.saveTransfer.confirm = async () => { prompts++; return new Promise(resolve => { complete = resolve; }); };
     const target = [...document.querySelectorAll('#cmpLibraryTree .cmp-file')].find(row => row.textContent.includes('sdimg_sce_sdmemory'));
     const openExport = () => {
       target.dispatchEvent(new window.MouseEvent('contextmenu', { clientX: 30, clientY: 30, bubbles: true, cancelable: true }));
-      [...document.querySelectorAll('.cmp-context button')].find(button => button.textContent === 'Export original').click();
+      [...document.querySelectorAll('.cmp-context button')].find(button => button.textContent === 'Export').click();
     };
     openExport();
     await until(() => typeof complete === 'function', 'Native confirmation did not open');

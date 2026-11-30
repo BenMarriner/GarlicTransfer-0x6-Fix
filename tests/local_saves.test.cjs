@@ -45,7 +45,7 @@ test('local save rows expose the full context menu by mouse and keyboard', () =>
   const styles = fs.readFileSync(path.join(root, 'electron', 'style.css'), 'utf8');
   assert.match(saves, /attachSaveContextMenu\(row, localSaveActions\(save\)/);
   assert.match(saves, /attachSaveContextMenu\(row, \[\{ label: 'View saves'/);
-  for (const action of ['Select save', 'Decrypt & edit', 'Upload to PS5', 'Decrypt and export', 'Export original', 'Import replacement…', 'Resign']) {
+  for (const action of ['Select save', 'Decrypt & edit', 'Upload to PS5', 'Decrypt and export', 'Export', 'Replace', 'Resign']) {
     assert.ok(saves.includes(`action('${action}'`), `missing context action: ${action}`);
   }
   assert.match(saves, /event\.key === 'ContextMenu'/);

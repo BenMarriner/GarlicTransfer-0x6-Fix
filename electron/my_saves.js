@@ -27,9 +27,10 @@ let currentWizardStep = 0;
 function goToLibraryStep(step) {
   currentWizardStep = step;
   const accountControls = myControls.workspaceAccountControls;
-  const accountHost = step === 1 ? myControls.selectedSavePanel : document.querySelector('.workspace-header');
+  const accountHost = step <= 1 ? myControls.selectedSavePanel : document.querySelector('.workspace-header');
   if (accountControls && accountHost && accountControls.parentElement !== accountHost) {
-    if (step === 1) accountHost.prepend(accountControls);
+    if (step === 0) myControls.selectedSavePanel.append(accountControls);
+    else if (step === 1) accountHost.prepend(accountControls);
     else accountHost.append(accountControls);
   }
   const currentAccount = myControls.workspaceCurrentAccount;
@@ -619,8 +620,8 @@ function localSaveActions(save) {
     action('Decrypt & edit', 'mySaveDecryptBtn'),
     action('Upload to PS5', 'uploadSaveBtn'),
     action('Decrypt and export', 'decryptExportBtn'),
-    action('Export original', 'mySaveExportBtn'),
-    action('Import replacement…', 'mySaveImportBtn'),
+    action('Export', 'mySaveExportBtn'),
+    action('Replace', 'mySaveImportBtn'),
     action('Resign', 'mySaveResignBtn'),
   ];
 }
@@ -650,9 +651,7 @@ function emptySearchRow(tbody, colSpan, message) {
 
 // Function = Classic Save List
 function renderClassicMySaves() {
-  myControls.myTitleList.hidden = true;
-  myControls.myTitleSaveList.hidden = true;
-  myControls.mySavesBackBtn.hidden = true;
+  renderLegacyClassicTables();
   myControls.mySavesLibraryLabel.textContent = uiText('Local saves');
   const query = myControls.mySavesSearch.value.trim();
   classicLibraryTree.render({
@@ -663,6 +662,91 @@ function renderClassicMySaves() {
     selected: selectedLocalSave,
     emptyText: query && mySaves.length ? uiText`No saves match “${query}”.` : emptyLocalMessage(),
   });
+}
+
+function renderLegacyClassicTables() {
+  const allGroups = myTitleGroups();
+  const query = myControls.mySavesSearch.value.trim();
+  const groups = query ? myTitleGroups(searchedMySaves()) : allGroups;
+  const selectedGroup = selectedTitle ? allGroups.get(selectedTitle) : null;
+  if (selectedTitle && !selectedGroup) selectedTitle = null;
+  myControls.myTitleList.hidden = Boolean(selectedTitle);
+  myControls.myTitleSaveList.hidden = !selectedTitle;
+  myControls.mySavesBackBtn.hidden = !selectedTitle;
+  myControls.mySavesLibraryLabel.textContent = selectedGroup ? selectedGroup.name : uiText('All titles');
+  myControls.myTitleEntries.replaceChildren();
+  myControls.mySaveEntries.replaceChildren();
+  if (!mySaves.length) {
+    emptySearchRow(myControls.myTitleEntries, 4, emptyLocalMessage());
+    return;
+  }
+  if (!selectedTitle) {
+    if (!groups.size) emptySearchRow(myControls.myTitleEntries, 4, uiText`No saves match “${query}”.`);
+    for (const group of groups.values()) {
+      const full = allGroups.get(group.key);
+      const row = document.createElement('tr');
+      const title = document.createElement('td');
+      title.textContent = group.name;
+      if (group.titleId && group.titleId !== group.name) {
+        const titleId = document.createElement('span');
+        titleId.className = 'title-id';
+        titleId.textContent = group.titleId;
+        title.appendChild(titleId);
+      }
+      const count = document.createElement('td');
+      count.textContent = group.saves.length === full.saves.length
+        ? `${full.saves.length}` : `${group.saves.length} / ${full.saves.length}`;
+      const size = document.createElement('td');
+      size.textContent = `${(full.bytes / 0x100000).toFixed(1)} MiB`;
+      const actions = document.createElement('td');
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'secondary';
+      open.textContent = uiText('View saves');
+      open.addEventListener('click', (event) => { event.stopPropagation(); selectMyTitle(group.key); });
+      actions.appendChild(open);
+      row.append(title, count, size, actions);
+      row.addEventListener('click', () => selectMyTitle(group.key));
+      attachSaveContextMenu(row, [{ label: 'View saves', run: () => selectMyTitle(group.key) }], () => selectMyTitle(group.key));
+      myControls.myTitleEntries.appendChild(row);
+    }
+    return;
+  }
+  const saves = query ? (groups.get(selectedTitle)?.saves || []) : selectedGroup.saves;
+  if (!saves.length) emptySearchRow(myControls.mySaveEntries, 3, uiText`No saves in this title match “${query}”.`);
+  for (const save of saves) {
+    const row = document.createElement('tr');
+    if (selectedLocalSave && localSaveKey(selectedLocalSave) === localSaveKey(save)) row.className = 'selected';
+    const file = document.createElement('td');
+    file.textContent = save.file.file;
+    const entryLabel = document.createElement('span');
+    entryLabel.className = 'title-id';
+    entryLabel.textContent = uiText`Entry ${save.entry.id}`;
+    file.appendChild(entryLabel);
+    const size = document.createElement('td');
+    size.textContent = `${(save.file.size / 0x100000).toFixed(1)} MiB`;
+    const actions = document.createElement('td');
+    const select = document.createElement('button');
+    select.type = 'button';
+    select.className = 'secondary';
+    select.textContent = selectedLocalSave && localSaveKey(selectedLocalSave) === localSaveKey(save) ? uiText('Selected') : uiText('Select');
+    select.addEventListener('click', (event) => { event.stopPropagation(); selectMySave(save); });
+    const exportButton = document.createElement('button');
+    exportButton.type = 'button';
+    exportButton.className = 'secondary';
+    exportButton.textContent = uiText('Export');
+    exportButton.addEventListener('click', (event) => { event.stopPropagation(); exportLocalSave(save.entry, save.file); });
+    const importButton = document.createElement('button');
+    importButton.type = 'button';
+    importButton.className = 'secondary';
+    importButton.textContent = uiText('Replace');
+    importButton.addEventListener('click', (event) => { event.stopPropagation(); chooseImportReplacement(save.entry, save.file); });
+    actions.append(select, exportButton, importButton);
+    row.append(file, size, actions);
+    row.addEventListener('click', () => selectMySave(save));
+    attachSaveContextMenu(row, localSaveActions(save), () => selectMySave(save));
+    myControls.mySaveEntries.appendChild(row);
+  }
 }
 
 myControls.mySavesSearch.addEventListener('input', () => renderMySaves());

@@ -73,7 +73,7 @@ test('local indexing keeps identical IDs, game titles and filenames separated', 
   assert.equal(options.selectedFile(normalized, saves[1].file), true);
   options.onOpen(normalized, saves[1].file);
   options.onOpen(saves[2].entry, saves[2].file);
-  options.fileActions(saves[3].entry, saves[3].file).find((action) => action.label === 'Export original').run();
+  options.fileActions(saves[3].entry, saves[3].file).find((action) => action.label === 'Export').run();
   assert.deepEqual(opened, [saves[1], saves[2], saves[3]]);
   assert.deepEqual(actions, ['mySaveExportBtn']);
 });
@@ -87,7 +87,7 @@ test('local callbacks use refreshed records and block actions while busy', () =>
   const adapter = library({ layout: { setLibrary: (value) => { options = value; } }, onOpen: (save) => opened.push(save), onAction: (action) => actions.push(action), isBusy: () => busy });
   adapter.render({ saves: [old], users: [], filter: '', busy, selected: null });
   const originalOptions = options;
-  const oldAction = options.fileActions(entry, old.file).find((action) => action.label === 'Import replacement');
+  const oldAction = options.fileActions(entry, old.file).find((action) => action.label === 'Replace');
   adapter.render({ saves: [updated], users: [], filter: '', busy, selected: updated });
   assert.equal(options.files(entry)[0], updated.file);
   originalOptions.onOpen(entry, old.file);
@@ -114,7 +114,7 @@ for (const accepted of [true, false, null]) {
       onOpen: () => new Promise(resolve => { complete = resolve; }),
       onAction: action => actions.push(action), isBusy: () => false });
     adapter.render({ saves: [save], users: [], filter: '', busy: false, selected: null });
-    const running = options.fileActions(save.entry, save.file).find(action => action.label === 'Export original').run();
+    const running = options.fileActions(save.entry, save.file).find(action => action.label === 'Export').run();
     assert.deepEqual(actions, []);
     complete(accepted);
     await running;
@@ -131,7 +131,7 @@ test('local asynchronous selection failures are handled for open and context act
     onAction: action => actions.push(action), isBusy: () => false });
   adapter.render({ saves: [save], users: [], filter: '', busy: false, selected: null });
   await assert.doesNotReject(options.onOpen(save.entry, save.file));
-  await assert.doesNotReject(options.fileActions(save.entry, save.file).find(action => action.label === 'Export original').run());
+  await assert.doesNotReject(options.fileActions(save.entry, save.file).find(action => action.label === 'Export').run());
   assert.deepEqual(actions, []);
 });
 
@@ -143,7 +143,7 @@ test('local asynchronous selection rechecks busy state before dispatching the ac
     onOpen: () => new Promise(resolve => { complete = resolve; }),
     onAction: action => actions.push(action), isBusy: () => busy });
   adapter.render({ saves: [save], users: [], filter: '', busy: false, selected: null });
-  const running = options.fileActions(save.entry, save.file).find(action => action.label === 'Export original').run();
+  const running = options.fileActions(save.entry, save.file).find(action => action.label === 'Export').run();
   busy = true; complete(true);
   await running;
   assert.deepEqual(actions, []);

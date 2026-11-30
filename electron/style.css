@@ -711,6 +711,7 @@ body[data-layout="cmp"] .classic-library-tree { display: none; }
 #fileEditor { flex: 1; min-width: 0; min-height: 0; resize: none; overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-input); color: var(--text); padding: 12px; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; tab-size: 4; }
 #mySavesStatus { margin: 0; }
 #mySavesLog { height: 130px; overflow: auto; margin: 12px 0 0; white-space: pre-wrap; color: #b9c9da; font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; }
+#myTitleList, #myTitleSaveList { display: none !important; }
 .library-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; color: var(--text-2); font-size: 13px; font-weight: 600; }
 .library-heading button { padding: 6px 10px; }
 #myTitleList tbody tr, #myTitleSaveList tbody tr { cursor: pointer; }

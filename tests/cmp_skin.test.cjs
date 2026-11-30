@@ -148,7 +148,7 @@ test('local tree opens Garlic actions and external-folder upload stays supported
     assert.equal(local.querySelectorAll('.cmp-file').length, 6);
     const file = local.querySelector('.cmp-file-open');
     file.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 30, clientY: 30 }));
-    const exportAction = [...document.querySelectorAll('.cmp-context button')].find((button) => button.textContent === 'Export original');
+    const exportAction = [...document.querySelectorAll('.cmp-context button')].find((button) => button.textContent === 'Export');
     assert.ok(exportAction); exportAction.click(); await tick();
     assert.equal(window.cmpFixture.calls.exports[0].filename, 'sdimg_DATA');
     await discoverConsole(document);
