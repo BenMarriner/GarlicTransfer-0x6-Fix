@@ -7,6 +7,7 @@ import socket
 import sqlite3
 import struct
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -60,6 +61,35 @@ def channel_host(client, interface, response, prefer_ipv6=False):
                     return client
                 return f"{address.compressed}%{scope}"
     return client
+
+
+DATA_PORT_WAIT_SECONDS = 120
+
+
+def open_data_channel(host, client, oracle_host, oracle_port, protocol_version,
+                      wait_seconds=DATA_PORT_WAIT_SECONDS):
+    """Open the 1005 data channel after Data Transfer approval.
+
+    A 14.23 console accepted the command channel on its link-local IPv6
+    address but only listened for the data channel on IPv4, and the data
+    port can still be closed while the console shows "Preparing". Try the
+    selected channel host first, then the IPv4 address, until the port opens.
+    """
+    candidates = [host] if host == client else [host, client]
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        for candidate in candidates:
+            try:
+                channel = DtChannel(candidate, 1005, oracle_host, oracle_port, version=protocol_version)
+            except ConnectionRefusedError:
+                continue
+            if candidate != host:
+                emit("log", message="Data channel refused over IPv6; using IPv4.")
+            return channel
+        if time.monotonic() >= deadline:
+            raise ConnectionRefusedError(f"data port 1005 refused on {', '.join(candidates)}")
+        emit("log", message="Data port not open yet; retrying.")
+        time.sleep(2)
 
 
 def discovery_host_id(response):
@@ -265,7 +295,7 @@ def download(options):
                 raise RuntimeError(f"client rejected Data Transfer with result {result:#x}.{hint}")
 
         emit("status", step=3, message="Downloading save metadata.")
-        data = DtChannel(host, 1005, oracle_host, oracle_port, version=protocol_version)
+        data = open_data_channel(host, client, oracle_host, oracle_port, protocol_version)
         download_metadata(data, output)
         with closing(sqlite3.connect(metadata_file(output))) as db:
             rows = db.execute(
