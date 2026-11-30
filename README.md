@@ -143,6 +143,13 @@ The account ID is used to construct the local Data Transfer approval request. It
 
 If the PS5 rejects a stored pairing with result `0x11`, it may belong to a different PSN user. Pair this PS5 again on Windows or enter the correct decimal account ID.
 
+For an initial approval rejection such as `0x6`, see the
+[14.00 investigation and approval-only diagnostic procedure](docs/ps5-14.00-0x6-investigation.md).
+The diagnostic command records sanitized request fields and response headers,
+then stops at the first approval response without downloading metadata or saves.
+The meaning of `0x6` is still unconfirmed; an update prompt in the console menu
+is a relevant observation, not a verified definition of this result.
+
 Downloaded save folders contain the encrypted containers. Separate manifests under Transfer-Metadata record paths, sizes, SHA-256 hashes, and GFP5 headers.
 
 ## Upload saves

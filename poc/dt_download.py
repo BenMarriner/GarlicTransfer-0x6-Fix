@@ -20,28 +20,48 @@ LAUNCH4 = b"LAUNCH4 * HTTP/1.1\ndevice-discovery-protocol-version:00030000\n"
 A0_TIMEOUT_SECONDS = int(os.environ.get("DT_A0_TIMEOUT_SECONDS", "600"))
 
 
-def launch_console(host, skip_launch=False):
+def _diagnostic_status(response):
+    """Extract only a numeric HTTP status; never return discovery text."""
+    parts = response.split(b" ", 2)
+    if len(parts) > 1 and len(parts[1]) == 3 and parts[1].isdigit():
+        return int(parts[1])
+    return None
+
+
+def launch_console(host, skip_launch=False, diagnostics=None):
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_DGRAM) as sock:
         sock.settimeout(5)
         sock.sendto(SRCH, (host, 1006))
         response, _ = sock.recvfrom(4096)
+        if diagnostics is not None:
+            diagnostics("discovery_response", stage="search", status=_diagnostic_status(response))
         if not response.startswith(b"HTTP/1.1 200"):
-            raise ValueError(f"discovery failed: {response!r}")
+            raise ValueError("discovery failed" if diagnostics is not None else f"discovery failed: {response!r}")
         discovery_response = response
-        print(f"[ddp] {response.decode(errors='replace').strip()}")
+        if diagnostics is None:
+            print(f"[ddp] {response.decode(errors='replace').strip()}")
         if skip_launch:
-            print("[ddp] reusing the existing Data Transfer listener")
+            if diagnostics is not None:
+                diagnostics("discovery_launch_skipped")
+            else:
+                print("[ddp] reusing the existing Data Transfer listener")
             return discovery_response
         sock.sendto(LAUNCH4, (host, 1006))
         try:
             response, _ = sock.recvfrom(4096)
         except socket.timeout:
-            print("[ddp] LAUNCH4 timed out; trying the existing Data Transfer listener")
+            if diagnostics is not None:
+                diagnostics("discovery_timeout", stage="launch")
+            else:
+                print("[ddp] LAUNCH4 timed out; trying the existing Data Transfer listener")
             return discovery_response
+        if diagnostics is not None:
+            diagnostics("discovery_response", stage="launch", status=_diagnostic_status(response))
         if not response.startswith((b"HTTP/1.1 200", b"HTTP/1.1 620")):
-            raise ValueError(f"launch failed: {response!r}")
-        print(f"[ddp] {response.decode(errors='replace').strip()}")
+            raise ValueError("launch failed" if diagnostics is not None else f"launch failed: {response!r}")
+        if diagnostics is None:
+            print(f"[ddp] {response.decode(errors='replace').strip()}")
         return discovery_response + response
 
 
@@ -56,27 +76,46 @@ def discovery_versions(response):
 
 
 class DtChannel:
-    def __init__(self, host, port, oracle_host, oracle_port, local_psk=False, version=0x130):
+    def __init__(self, host, port, oracle_host, oracle_port, local_psk=False, version=0x130,
+                 diagnostics=None):
+        self.diagnostics = diagnostics
+        self._request_started = {}
+        started = time.monotonic()
         self.sock = socket.create_connection((host, port), timeout=10)
-        self.sock.settimeout(310)
-        client_value = os.urandom(16)
-        self.sock.sendall(client_value + bytes(48))
-        server_value = recv_exact(self.sock, 64)[:16]
-        if local_psk:
-            if ":" not in host:
-                raise ValueError("local PSK requires an IPv6 channel")
-            self.send_key, self.recv_key, self.send_nonce, self.recv_nonce = derive_keys(
-                client_value, server_value
-            )
-        else:
-            self.send_key, self.recv_key, self.send_nonce, self.recv_nonce = derive_with_oracle(
-                oracle_host, oracle_port, client_value, server_value
-            )
-        send_record(self.sock, self.send_key, self.send_nonce, 0, b"")
+        try:
+            self._diagnose("tcp_connected", port=port,
+                           elapsed_ms=round((time.monotonic() - started) * 1000, 3))
+            self.sock.settimeout(310)
+            client_value = os.urandom(16)
+            self.sock.sendall(client_value + bytes(48))
+            server_value = recv_exact(self.sock, 64)[:16]
+            derivation_started = time.monotonic()
+            if local_psk:
+                if ":" not in host:
+                    raise ValueError("local PSK requires an IPv6 channel")
+                self.send_key, self.recv_key, self.send_nonce, self.recv_nonce = derive_keys(
+                    client_value, server_value
+                )
+            else:
+                self.send_key, self.recv_key, self.send_nonce, self.recv_nonce = derive_with_oracle(
+                    oracle_host, oracle_port, client_value, server_value
+                )
+            self._diagnose("key_derivation_complete", mode="local_psk" if local_psk else "oracle",
+                           elapsed_ms=round((time.monotonic() - derivation_started) * 1000, 3))
+            send_record(self.sock, self.send_key, self.send_nonce, 0, b"")
+            self._diagnose("handshake_complete",
+                           elapsed_ms=round((time.monotonic() - started) * 1000, 3))
+        except Exception:
+            self.sock.close()
+            raise
         self.send_sequence = 1
         self.recv_sequence = 0
         self.sub = 1
         self.version = version
+
+    def _diagnose(self, event, **fields):
+        if self.diagnostics is not None:
+            self.diagnostics(event, **fields)
 
     def close(self):
         self.sock.close()
@@ -84,6 +123,8 @@ class DtChannel:
     def request(self, cmd, body=b""):
         sub = self.sub
         self.sub = (self.sub + 1) & 0xFF
+        self._request_started[(cmd, sub)] = time.monotonic()
+        self._diagnose("request_header", cmd=cmd, sub=sub, version=self.version, flags=0, size=len(body))
         send_record(self.sock, self.send_key, self.send_nonce, self.send_sequence,
                     command_header(cmd, len(body), sub=sub, version=self.version))
         self.send_sequence += 1
@@ -98,19 +139,28 @@ class DtChannel:
         while len(body) < size:
             chunk = recv_record(self.sock, self.recv_key, self.recv_nonce, self.recv_sequence)
             self.recv_sequence += 1
+            if not chunk:
+                raise ValueError("empty response body record")
             if len(chunk) > size - len(body):
                 raise ValueError(f"body exceeds declared size: {len(body) + len(chunk)} > {size}")
             body.extend(chunk)
         return bytes(body)
 
-    def response(self, cmd, sub):
+    def response(self, cmd, sub, *, max_body_size=None):
         header = recv_record(self.sock, self.recv_key, self.recv_nonce, self.recv_sequence)
         self.recv_sequence += 1
         if len(header) != 16:
             raise ValueError(f"unexpected response record: {len(header)} bytes")
-        response_cmd, response_sub, _, result, size = struct.unpack("<BBHIQ", header)
+        response_cmd, response_sub, version, result, size = struct.unpack("<BBHIQ", header)
+        fields = dict(cmd=response_cmd, sub=response_sub, version=version, result=result, size=size)
+        started = self._request_started.get((cmd, sub))
+        if started is not None:
+            fields["elapsed_ms"] = round((time.monotonic() - started) * 1000, 3)
+        self._diagnose("response_header", **fields)
         if (response_cmd, response_sub) != (cmd, sub):
             raise ValueError(f"response mismatch: {response_cmd:#x}/{response_sub} != {cmd:#x}/{sub}")
+        if max_body_size is not None and size > max_body_size:
+            raise ValueError("response body exceeds diagnostic limit")
         return result, self.recv_body(size)
 
 
